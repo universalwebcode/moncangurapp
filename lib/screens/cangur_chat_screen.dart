@@ -1,9 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../l10n/chat_copy.dart';
 import '../models/models.dart';
+import '../services/chat_media.dart';
+import '../widgets/chat_photo.dart';
 import '../widgets/mc_widgets.dart';
 
 const _palette = [0xFF6E82A6, 0xFFC08457, 0xFF8CA598, 0xFF9487B3, 0xFFA98E7B];
@@ -23,9 +26,10 @@ const _shortMonths = [
 ];
 
 class CangurChatScreen extends StatefulWidget {
-  const CangurChatScreen({this.openTeam = false, super.key});
+  const CangurChatScreen({this.openTeam = false, this.openBooking, super.key});
 
   final bool openTeam;
+  final Booking? openBooking;
 
   @override
   State<CangurChatScreen> createState() => _CangurChatScreenState();
@@ -37,8 +41,10 @@ class _CangurChatScreenState extends State<CangurChatScreen> {
   List<ChatMessage>? _remote;
   Booking? _thread;
   var _team = false;
+  var _photoConsent = 'xat';
   var _sending = false;
   String _chatId = '';
+  String? _note;
 
   @override
   void initState() {
@@ -46,7 +52,12 @@ class _CangurChatScreenState extends State<CangurChatScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       AppScope.of(context).refreshChatPreviews();
-      if (widget.openTeam) _openTeam();
+      final booking = widget.openBooking;
+      if (booking != null) {
+        _open(booking, team: false);
+      } else if (widget.openTeam) {
+        _openTeam();
+      }
     });
   }
 
@@ -83,10 +94,27 @@ class _CangurChatScreenState extends State<CangurChatScreen> {
       _chatId = booking.id;
     });
     final id = await state.openChat(booking);
+    await state.markChatSeen(booking.id);
     if (!mounted || _thread?.id != booking.id) return;
     setState(() => _chatId = id);
-    _messagesSub = state.watchMessages(id)?.listen((messages) {
-      if (mounted && _thread?.id == booking.id) setState(() => _remote = messages);
+    if (!team) {
+      final family = await state.familyAccount(booking.padreId);
+      final raw = family?.perfil['consentimentImatge'];
+      final value = raw is String && raw.isNotEmpty ? raw : 'xat';
+      if (mounted && _thread?.id == booking.id) setState(() => _photoConsent = value);
+    }
+    _attach(booking.id, id);
+  }
+
+  void _attach(String bookingId, String chatId) {
+    final state = AppScope.of(context);
+    _messagesSub?.cancel();
+    _messagesSub = state.watchMessages(chatId)?.listen((messages) {
+      if (!mounted || _thread?.id != bookingId) return;
+      setState(() {
+        if (messages.isEmpty && (_remote?.isNotEmpty ?? false)) return;
+        _remote = messages;
+      });
     }, onError: (_) {});
   }
 
@@ -96,6 +124,10 @@ class _CangurChatScreenState extends State<CangurChatScreen> {
   }
 
   void _closeThread() {
+    if (widget.openBooking != null) {
+      Navigator.pop(context);
+      return;
+    }
     _messagesSub?.cancel();
     setState(() {
       _thread = null;
@@ -110,14 +142,61 @@ class _CangurChatScreenState extends State<CangurChatScreen> {
     if (booking == null || text.isEmpty || _sending) return;
     final state = AppScope.of(context);
     setState(() => _sending = true);
+    final id = await state.openChat(booking);
+    if (!mounted || _thread?.id != booking.id) return;
+    _chatId = id;
+    _attach(booking.id, id);
     final error = await state.sendChatMessage(chatId: _chatId, reservaId: booking.id, texto: text);
     if (!mounted) return;
-    setState(() => _sending = false);
     if (error != null) {
-      state.flash(state.tr(error));
+      setState(() {
+        _sending = false;
+        _note = cx(state.lang, 'sendFailed');
+      });
       return;
     }
     _input.clear();
+    setState(() {
+      _sending = false;
+      _note = null;
+      _remote = List.of(state.messagesFor(booking.id));
+    });
+  }
+
+  bool get _photosAllowed => _team || _photoConsent != 'cap';
+
+  Future<void> _sendPhoto() async {
+    final booking = _thread;
+    if (booking == null || !_photosAllowed || _sending) return;
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      backgroundColor: const Color(0xFFFAF8F5),
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(leading: const Icon(Icons.photo_camera_outlined), title: Text(cx(AppScope.of(context).lang, 'camera')), onTap: () => Navigator.pop(context, ImageSource.camera)),
+            ListTile(leading: const Icon(Icons.photo_library_outlined), title: Text(cx(AppScope.of(context).lang, 'gallery')), onTap: () => Navigator.pop(context, ImageSource.gallery)),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || source == null || _thread?.id != booking.id) return;
+    final bytes = await pickChatImage(source);
+    if (!mounted || bytes == null || _thread?.id != booking.id) return;
+    final state = AppScope.of(context);
+    setState(() => _sending = true);
+    final id = await state.openChat(booking);
+    if (!mounted || _thread?.id != booking.id) return;
+    _chatId = id;
+    _attach(booking.id, id);
+    final error = await state.sendChatMessage(chatId: _chatId, reservaId: booking.id, texto: '', fileBytes: bytes, contentType: 'image/jpeg');
+    if (!mounted) return;
+    setState(() {
+      _sending = false;
+      _note = error == null ? null : cx(state.lang, 'sendFailed');
+      if (error == null) _remote = List.of(state.messagesFor(booking.id));
+    });
   }
 
   @override
@@ -229,14 +308,12 @@ class _CangurChatScreenState extends State<CangurChatScreen> {
   }
 
   Widget _inbox(_Look colors, AppLang lang, dynamic state) {
+    final previews = Map<String, ChatPreview>.from(state.chatPreviews as Map);
+    final mine = state.user?.id as String? ?? '';
     final families = [
       for (final booking in state.bookingsForCurrent())
-        if (booking.canguroId != null && booking.canguroId!.isNotEmpty && booking.estado != 'denegada' && booking.estado != 'presupuesto') booking,
-    ]..sort((a, b) {
-        final left = state.chatPreviews[a.id]?.ultimoMensajeFecha ?? a.fecha;
-        final right = state.chatPreviews[b.id]?.ultimoMensajeFecha ?? b.fecha;
-        return right.compareTo(left);
-      });
+        if (booking.canguroId != null && booking.canguroId!.isNotEmpty && booking.estado != 'denegada' && booking.estado != 'presupuesto' && booking.estado != 'respondida' && chatHasText(previews[booking.id])) booking,
+    ]..sort((a, b) => compareChatBookings(a, b, previews, mine));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -262,13 +339,14 @@ class _CangurChatScreenState extends State<CangurChatScreen> {
   }
 
   Widget _row(_Look colors, AppLang lang, dynamic state, Booking booking, {required bool team}) {
-    final preview = state.chatPreviews[booking.id];
+    final preview = state.chatPreviews[booking.id] as ChatPreview?;
     final name = team ? cx(lang, 'team') : _familyName(booking);
     final last = (preview?.ultimoMensaje ?? '').trim();
     final when = preview?.ultimoMensajeFecha;
-    final messages = state.messagesFor(booking.id);
-    final mine = state.user?.id ?? '';
-    final unread = messages.where((message) => message.remitenteId != mine && !message.vistoPor.contains(mine)).length;
+    final messages = state.messagesFor(booking.id) as List<ChatMessage>;
+    final mine = state.user?.id as String? ?? '';
+    final fromMessages = messages.where((message) => message.remitenteId != mine && !message.vistoPor.contains(mine)).length;
+    final unread = fromMessages > 0 ? fromMessages : (preview != null && preview.pendingFor(mine) ? 1 : 0);
     final color = team ? 0xFF8CA598 : _colorOf(name);
     return InkWell(
       onTap: () => team ? _openTeam() : _open(booking, team: false),
@@ -314,18 +392,34 @@ class _CangurChatScreenState extends State<CangurChatScreen> {
                 if (when != null) Text(_clock(when), style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, fontSize: 11.5, color: colors.text2)),
                 if (unread > 0) ...[
                   const SizedBox(height: 6),
-                  Container(
-                    constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(color: colors.mentaD, borderRadius: BorderRadius.circular(999)),
-                    child: Text('$unread', style: const TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 11.5, color: Colors.white)),
-                  ),
+                  UnreadCount(unread, badgeKey: Key('unread-${booking.id}')),
                 ],
               ],
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _photoBar(AppLang lang) {
+    final tone = switch (_photoConsent) {
+      'corporatiu' => (cx(lang, 'photoCorp'), const Color(0xFFE7F3EC), const Color(0xFF3C7A5E), Icons.verified_outlined),
+      'cap' => (cx(lang, 'photoNone'), const Color(0xFFFBECEB), const Color(0xFFA85A52), Icons.no_photography_outlined),
+      _ => (cx(lang, 'photoChat'), const Color(0xFFFBF3E4), const Color(0xFF9A7430), Icons.photo_camera_outlined),
+    };
+    final label = cx(lang, 'photoKids').replaceAll('{text}', tone.$1);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.fromLTRB(13, 11, 13, 11),
+      decoration: BoxDecoration(color: tone.$2, borderRadius: BorderRadius.circular(13)),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(tone.$4, size: 16, color: tone.$3),
+          const SizedBox(width: 9),
+          Expanded(child: Text(label, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, fontSize: 12.5, height: 1.4, color: tone.$3))),
+        ],
       ),
     );
   }
@@ -340,6 +434,7 @@ class _CangurChatScreenState extends State<CangurChatScreen> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
             children: [
+              if (!_team) _photoBar(lang),
               Container(
                 margin: const EdgeInsets.only(bottom: 12),
                 padding: const EdgeInsets.fromLTRB(13, 11, 13, 11),
@@ -361,11 +456,23 @@ class _CangurChatScreenState extends State<CangurChatScreen> {
           decoration: BoxDecoration(color: colors.bg, border: Border(top: BorderSide(color: colors.line))),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-            child: Row(
+            child: Column(
+              children: [
+                if (_note != null) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(_note!, style: const TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, fontSize: 12.5, color: Color(0xFF9A3B2F))),
+                    ),
+                  ),
+                ],
+                Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Expanded(
                   child: TextField(
+                    enabled: true,
                     key: const Key('cangur-chat-input'),
                     controller: _input,
                     minLines: 1,
@@ -385,7 +492,21 @@ class _CangurChatScreenState extends State<CangurChatScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
+                Material(
+                  color: colors.card,
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    onTap: _sending || !_photosAllowed ? null : _sendPhoto,
+                    customBorder: const CircleBorder(),
+                    child: SizedBox(
+                      width: 46,
+                      height: 46,
+                      child: Icon(_photosAllowed ? Icons.photo_camera_outlined : Icons.no_photography_outlined, color: _photosAllowed ? colors.mentaD : colors.text2, size: 20),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
                 Material(
                   color: colors.mentaD,
                   shape: const CircleBorder(),
@@ -394,6 +515,8 @@ class _CangurChatScreenState extends State<CangurChatScreen> {
                     customBorder: const CircleBorder(),
                     child: const SizedBox(width: 46, height: 46, child: Icon(Icons.send, color: Colors.white, size: 20)),
                   ),
+                ),
+              ],
                 ),
               ],
             ),
@@ -444,7 +567,8 @@ class _CangurChatScreenState extends State<CangurChatScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(message.texto, style: TextStyle(fontFamily: 'Nunito', fontSize: 14.5, height: 1.45, color: outgoing ? Colors.white : colors.ink)),
+            if (chatPhoto(message.imageUrl, width: 180) != null) chatPhoto(message.imageUrl, width: 180)!,
+            if (message.texto.isNotEmpty) Text(message.texto, style: TextStyle(fontFamily: 'Nunito', fontSize: 14.5, height: 1.45, color: outgoing ? Colors.white : colors.ink)),
             const SizedBox(height: 4),
             Text(time, style: TextStyle(fontFamily: 'Nunito', fontSize: 10.5, color: outgoing ? const Color(0x99FFFFFF) : colors.text2)),
           ],

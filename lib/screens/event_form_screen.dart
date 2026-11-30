@@ -19,6 +19,7 @@ class _EventFormScreenState extends State<EventFormScreen> {
 
   final _scroll = ScrollController();
   final _notes = TextEditingController();
+  final _deco = TextEditingController();
   final _otherAddress = TextEditingController();
   final _name = TextEditingController();
   final _phone = TextEditingController();
@@ -55,6 +56,7 @@ class _EventFormScreenState extends State<EventFormScreen> {
   void dispose() {
     _scroll.dispose();
     _notes.dispose();
+    _deco.dispose();
     _otherAddress.dispose();
     _name.dispose();
     _phone.dispose();
@@ -69,7 +71,12 @@ class _EventFormScreenState extends State<EventFormScreen> {
       case 1:
         return _types.isNotEmpty;
       case 2:
-        return _date != null && eventSlots.indexOf(_until) > eventSlots.indexOf(_from);
+        final from = eventSlots.indexOf(_from);
+        final until = eventSlots.indexOf(_until);
+        final tomorrow = DateTime.now().add(const Duration(days: 1));
+        final start = DateTime(tomorrow.year, tomorrow.month, tomorrow.day);
+        // serviceSlots is every 15 minutes, so 12 steps is the 3-hour minimum.
+        return _date != null && !_date!.isBefore(start) && until - from >= 12;
       case 6:
         return _address.isNotEmpty;
       case 7:
@@ -86,10 +93,11 @@ class _EventFormScreenState extends State<EventFormScreen> {
 
   Future<void> _pickDate() async {
     final now = DateTime.now();
+    final tomorrow = DateTime(now.year, now.month, now.day).add(const Duration(days: 1));
     final picked = await showDatePicker(
       context: context,
-      initialDate: _date ?? now,
-      firstDate: DateTime(now.year, now.month, now.day),
+      initialDate: _date ?? tomorrow,
+      firstDate: tomorrow,
       lastDate: DateTime(now.year + 2, now.month, now.day),
     );
     if (picked == null) return;
@@ -121,15 +129,18 @@ class _EventFormScreenState extends State<EventFormScreen> {
 
   String _summary(AppLang lang) {
     final lines = <String>[
-      _types.map((key) => ev(lang, key)).join(', '),
-      '${formatDate(_date!)} · $_from – $_until',
-      '${ev(lang, 'babies')} $_babies · ${babyTariff(lang, _babies)}',
-      '${ev(lang, 'kids')} $_children · ${childTariff(lang, _children)}',
+      '${ev(lang, 's1')}: ${_types.map((key) => ev(lang, key)).join(', ')}',
+      '${ev(lang, 'date')}: ${formatDate(_date!)}',
+      '${ev(lang, 'from')}: $_from',
+      '${ev(lang, 'until')}: $_until',
+      '${ev(lang, 's6')}: $_address',
+      '${ev(lang, 'babies')}: $_babies · ${babyTariff(lang, _babies)}',
+      '${ev(lang, 'kids')}: $_children · ${childTariff(lang, _children)}',
     ];
-    if (_extras.isNotEmpty) lines.add(_extras.map((key) => ev(lang, key)).join(', '));
-    if (_notes.text.trim().isNotEmpty) lines.add(_notes.text.trim());
-    lines.add(_address);
-    lines.add('${_name.text.trim()} · ${_phone.text.trim()} · ${_email.text.trim()}');
+    if (_extras.isNotEmpty) lines.add('${ev(lang, 's4')}: ${_extras.map((key) => ev(lang, key)).join(', ')}');
+    if (_extras.contains('deco') && _deco.text.trim().isNotEmpty) lines.add('${ev(lang, 'deco')}: ${_deco.text.trim()}');
+    if (_notes.text.trim().isNotEmpty) lines.add('${ev(lang, 's5')}: ${_notes.text.trim()}');
+    lines.add('${ev(lang, 's7')}: ${_name.text.trim()} · ${_phone.text.trim()} · ${_email.text.trim()}');
     return lines.join('\n');
   }
 
@@ -431,6 +442,10 @@ class _EventFormScreenState extends State<EventFormScreen> {
         Text(ev(lang, 'decoLabel'), style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 13, color: colors.mentaD)),
         const SizedBox(height: 8),
         _option(colors, title: ev(lang, 'deco'), detail: ev(lang, 'decoSub'), price: ev(lang, 'decoPrice'), on: _extras.contains('deco'), onTap: () => _toggle('deco')),
+        if (_extras.contains('deco')) ...[
+          const SizedBox(height: 10),
+          _field(colors, _deco, hint: ev(lang, 'decoAsk')),
+        ],
         const SizedBox(height: 14),
         _note(colors, '🗓️', ev(lang, 'decoNote')),
       ],

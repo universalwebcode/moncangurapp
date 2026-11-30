@@ -146,6 +146,7 @@ class TeamCangurScreen extends StatefulWidget {
 
 class _TeamCangurScreenState extends State<TeamCangurScreen> {
   late String _slug = widget.slug;
+  String _bio = 'ca';
   final _scroll = ScrollController();
 
   @override
@@ -155,7 +156,10 @@ class _TeamCangurScreenState extends State<TeamCangurScreen> {
   }
 
   void _open(String slug) {
-    setState(() => _slug = slug);
+    setState(() {
+      _slug = slug;
+      _bio = 'ca';
+    });
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
@@ -166,6 +170,10 @@ class _TeamCangurScreenState extends State<TeamCangurScreen> {
     final colors = _TeamColors.of(context);
     final people = showcaseTeam(state.canguros);
     final person = people.where((item) => item.slug == _slug).firstOrNull ?? people.first;
+    const codes = ['ca', 'es', 'en', 'fr'];
+    final languages = [for (final code in codes) if (person.hasLanguage(code)) code];
+    final selected = languages.contains(_bio) ? _bio : 'ca';
+    final copy = person.text(selected);
     return Scaffold(
       backgroundColor: colors.bg,
       body: SafeArea(
@@ -223,9 +231,9 @@ class _TeamCangurScreenState extends State<TeamCangurScreen> {
                             ),
                         ],
                       ),
-                      if (person.rol.isNotEmpty) ...[
+                      if (copy.rol.isNotEmpty) ...[
                         const SizedBox(height: 5),
-                        Text(person.rol, textAlign: TextAlign.center, style: TextStyle(fontFamily: 'Nunito', fontSize: 14.5, color: colors.text2)),
+                        Text(copy.rol, textAlign: TextAlign.center, style: TextStyle(fontFamily: 'Nunito', fontSize: 14.5, color: colors.text2)),
                       ],
                       if (person.idiomas.isNotEmpty) ...[
                         const SizedBox(height: 14),
@@ -244,10 +252,42 @@ class _TeamCangurScreenState extends State<TeamCangurScreen> {
                         ),
                       ],
                       const SizedBox(height: 22),
-                      _Section(colors: colors, emoji: '🌿', title: ct(lang, 'qui'), body: person.qui),
-                      _Section(colors: colors, emoji: '💼', title: ct(lang, 'work'), body: person.trayectoria),
-                      _Section(colors: colors, emoji: '🎨', title: ct(lang, 'likes'), body: person.agrada),
-                      _Section(colors: colors, emoji: '⭐', title: ct(lang, 'strength'), body: person.puntFort),
+                      if (languages.length > 1) ...[
+                        Text(ct(lang, 'bioRead'), style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 13, color: colors.ink)),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (final code in languages)
+                              GestureDetector(
+                                onTap: () => setState(() => _bio = code),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: selected == code ? colors.mentaD : colors.card,
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(color: selected == code ? colors.mentaD : colors.line, width: 1.5),
+                                  ),
+                                  child: Text(
+                                    code.toUpperCase(),
+                                    style: TextStyle(
+                                      fontFamily: 'Nunito',
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 12,
+                                      color: selected == code ? Colors.white : colors.ink,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                      ],
+                      _Section(colors: colors, emoji: '🌿', title: ct(lang, 'qui'), body: copy.qui),
+                      _Section(colors: colors, emoji: '💼', title: ct(lang, 'work'), body: copy.trayectoria),
+                      _Section(colors: colors, emoji: '🎨', title: ct(lang, 'likes'), body: copy.agrada),
+                      _Section(colors: colors, emoji: '⭐', title: ct(lang, 'strength'), body: copy.puntFort),
                       const SizedBox(height: 10),
                       Text(
                         ct(lang, 'others').toUpperCase(),

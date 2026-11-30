@@ -26,6 +26,10 @@ class _FatherScreenState extends State<FatherScreen> {
       state.refreshCanguros();
       state.refreshBookings();
       state.refreshReviews();
+      state.listenChatPreviews();
+      state.refreshChatPreviews();
+      state.registerPush();
+      state.listenNotices();
     });
   }
 

@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../l10n/bookings_copy.dart';
+import '../l10n/chat_copy.dart';
 import '../l10n/menu_copy.dart';
 import '../models/models.dart';
 import '../widgets/mc_widgets.dart';
 import 'booking_detail_screen.dart';
+import 'chat_screen.dart';
 
 class FatherBookingsTab extends StatefulWidget {
   const FatherBookingsTab({required this.onBack, this.pane = 0, super.key});
@@ -312,7 +314,7 @@ class _BookingCard extends StatelessWidget {
                     ),
                   ),
                 ),
-              ] else if (history && review == null)
+              ] else if ((history || booking.estado == 'finalizada') && review == null)
                 Padding(
                   padding: const EdgeInsets.only(top: 14),
                   child: Material(
@@ -340,6 +342,22 @@ class _BookingCard extends StatelessWidget {
                     ),
                   ),
                 ),
+              if (serviceChatOpen(booking)) ...[
+                const SizedBox(height: 14),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Material(
+                    color: colors.mentaD,
+                    borderRadius: BorderRadius.circular(12),
+                    child: InkWell(
+                      key: Key('booking-chat-${booking.id}'),
+                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(booking: booking))),
+                      borderRadius: BorderRadius.circular(12),
+                      child: const SizedBox(width: 48, height: 48, child: Icon(Icons.chat_bubble_outline, color: Colors.white, size: 20)),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -557,12 +575,10 @@ Widget _fact(_BookColors colors, String label, String value, {bool price = false
 }
 
 bool isPastBooking(Booking booking) {
-  if (booking.estado == 'completada' || booking.estado == 'completado') return true;
   final now = DateTime.now();
   final today = DateTime(now.year, now.month, now.day);
   final day = DateTime(booking.fecha.year, booking.fecha.month, booking.fecha.day);
-  if (!day.isBefore(today)) return false;
-  return booking.estado != 'pendiente' && booking.estado != 'presupuesto';
+  return day.isBefore(today);
 }
 
 _Pill _pill(dynamic state, Booking booking, bool history) {
@@ -570,6 +586,7 @@ _Pill _pill(dynamic state, Booking booking, bool history) {
   if (history) return _Pill(bk(lang, 'completed'), _PillKind.done);
   if (booking.estadoPago == 'fallido') return _Pill(state.tr('failed') as String, _PillKind.wait);
   if (booking.estado == 'presupuesto') return _Pill(state.tr('quote') as String, _PillKind.wait);
+  if (booking.estado == 'respondida') return _Pill(state.tr('quoteSent') as String, _PillKind.ok);
   if (booking.estado == 'confirmada') return _Pill(state.tr('confirmed') as String, _PillKind.ok);
   return _Pill(state.tr('pending') as String, _PillKind.wait);
 }

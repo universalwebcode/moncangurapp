@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../l10n/chat_copy.dart';
 import '../l10n/menu_copy.dart';
 import '../l10n/profile_copy.dart';
 import '../models/models.dart';
+import '../services/child_photo.dart';
 import '../widgets/mc_widgets.dart';
 
 class FamilyProfileScreen extends StatefulWidget {
@@ -92,11 +94,15 @@ class _FamilyProfileScreenState extends State<FamilyProfileScreen> {
   final _phone = TextEditingController();
   final _address = TextEditingController();
   final _email = TextEditingController();
+  final _idNumber = TextEditingController();
+  final _nationality = TextEditingController();
 
   String? _relation;
+  String? _idType;
   String _serviceLang = 'ca';
   String? _parish;
   String _consent = 'xat';
+  String _photo = '';
   final List<_Kid> _kids = [];
   bool _loaded = false;
   bool _scrolled = false;
@@ -124,8 +130,14 @@ class _FamilyProfileScreenState extends State<FamilyProfileScreen> {
     _serviceLang = idioma is String && _languages.contains(idioma) ? idioma : state.lang.name;
     final parish = perfil['parroquia'];
     _parish = parish is String && profileParishes.contains(parish) ? parish : null;
+    final photo = perfil['foto'];
+    if (photo is String) _photo = photo;
     final consent = perfil['consentimentImatge'];
     if (consent is String && consent.isNotEmpty) _consent = consent;
+    final idType = perfil['documentTipus'];
+    _idType = idType is String && const {'passaport', 'dni', 'altre'}.contains(idType) ? idType : null;
+    _idNumber.text = _text(perfil['documentNumero']);
+    _nationality.text = _text(perfil['nacionalitat']);
     final infants = perfil['infants'];
     if (infants is List) {
       for (final item in infants) {
@@ -145,6 +157,8 @@ class _FamilyProfileScreenState extends State<FamilyProfileScreen> {
     _phone.dispose();
     _address.dispose();
     _email.dispose();
+    _idNumber.dispose();
+    _nationality.dispose();
     super.dispose();
   }
 
@@ -186,7 +200,11 @@ class _FamilyProfileScreenState extends State<FamilyProfileScreen> {
       ..['idiomaServicio'] = _serviceLang
       ..['direccion'] = _address.text.trim()
       ..['parroquia'] = _parish
+      ..['foto'] = _photo
       ..['consentimentImatge'] = _consent
+      ..['documentTipus'] = _idType
+      ..['documentNumero'] = _idNumber.text.trim()
+      ..['nacionalitat'] = _nationality.text.trim()
       ..['infants'] = [for (final kid in _kids) kid.toMap()];
     final error = await state.completeFatherProfile(
       displayName: displayName.isEmpty ? account.nombre : displayName,
@@ -210,6 +228,26 @@ class _FamilyProfileScreenState extends State<FamilyProfileScreen> {
     _toastTimer = Timer(const Duration(milliseconds: 1800), () {
       if (mounted) setState(() => _toast = false);
     });
+  }
+
+  Future<void> _pickPhoto() async {
+    final lang = AppScope.of(context).lang;
+    final camera = await showModalBottomSheet<bool>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(leading: const Icon(Icons.photo_camera_outlined), title: Text(cx(lang, 'camera')), onTap: () => Navigator.pop(context, true)),
+            ListTile(leading: const Icon(Icons.photo_library_outlined), title: Text(cx(lang, 'gallery')), onTap: () => Navigator.pop(context, false)),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || camera == null) return;
+    final photo = await pickChildPhoto(camera: camera);
+    if (!mounted || photo == null || photo.isEmpty) return;
+    setState(() => _photo = photo);
   }
 
   AppLang _langOf(String code) {
@@ -245,7 +283,15 @@ class _FamilyProfileScreenState extends State<FamilyProfileScreen> {
                         controller: _scroll,
                         padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
                         children: [
-                          _Hero(colors: colors, initial: initial, name: display.isEmpty ? state.user?.nombre ?? '' : display, email: _email.text),
+                          _Hero(
+                            colors: colors,
+                            initial: initial,
+                            name: display.isEmpty ? state.user?.nombre ?? '' : display,
+                            email: _email.text,
+                            photo: _photo,
+                            photoLabel: pt(lang, 'changePhoto'),
+                            onPhoto: _pickPhoto,
+                          ),
                           _label(colors, pt(lang, 'familyData')),
                           _card(
                             colors,
@@ -280,6 +326,21 @@ class _FamilyProfileScreenState extends State<FamilyProfileScreen> {
                                 _menu(colors, pt(lang, 'parish'), _parish, pt(lang, 'select'), {
                                   for (final parish in profileParishes) parish: parish,
                                 }, (value) => setState(() => _parish = value), last: true),
+                              ],
+                            ),
+                          ),
+                          _label(colors, pt(lang, 'idDoc')),
+                          _card(
+                            colors,
+                            child: Column(
+                              children: [
+                                _menu(colors, pt(lang, 'idType'), _idType, pt(lang, 'idType'), {
+                                  'passaport': pt(lang, 'passport'),
+                                  'dni': pt(lang, 'dni'),
+                                  'altre': pt(lang, 'relAltre'),
+                                }, (value) => setState(() => _idType = value), fieldKey: const Key('profile-id-type')),
+                                _field(colors, pt(lang, 'idNumber'), _idNumber, fieldKey: const Key('profile-id-number')),
+                                _field(colors, pt(lang, 'nationality'), _nationality),
                               ],
                             ),
                           ),
@@ -405,7 +466,7 @@ class _FamilyProfileScreenState extends State<FamilyProfileScreen> {
     );
   }
 
-  Widget _field(_ProfileColors colors, String label, TextEditingController controller, {bool readOnly = false}) {
+  Widget _field(_ProfileColors colors, String label, TextEditingController controller, {bool readOnly = false, Key? fieldKey}) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Column(
@@ -414,6 +475,7 @@ class _FamilyProfileScreenState extends State<FamilyProfileScreen> {
           Text(label, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, fontSize: 12.5, color: colors.text2)),
           const SizedBox(height: 6),
           TextField(
+            key: fieldKey,
             controller: controller,
             readOnly: readOnly,
             onChanged: (_) => setState(() {}),
@@ -433,6 +495,7 @@ class _FamilyProfileScreenState extends State<FamilyProfileScreen> {
     Map<String, String> options,
     ValueChanged<String?> onChanged, {
     bool last = false,
+    Key? fieldKey,
   }) {
     return Padding(
       padding: EdgeInsets.only(bottom: last ? 0 : 14),
@@ -450,6 +513,7 @@ class _FamilyProfileScreenState extends State<FamilyProfileScreen> {
             ),
             child: DropdownButtonHideUnderline(
               child: DropdownButton<String>(
+                key: fieldKey,
                 value: options.containsKey(value) ? value : null,
                 hint: Text(hint, style: TextStyle(fontFamily: 'Nunito', fontSize: 15, color: colors.text2)),
                 isExpanded: true,
@@ -515,12 +579,23 @@ class _Top extends StatelessWidget {
 }
 
 class _Hero extends StatelessWidget {
-  const _Hero({required this.colors, required this.initial, required this.name, required this.email});
+  const _Hero({
+    required this.colors,
+    required this.initial,
+    required this.name,
+    required this.email,
+    required this.photo,
+    required this.photoLabel,
+    required this.onPhoto,
+  });
 
   final _ProfileColors colors;
   final String initial;
   final String name;
   final String email;
+  final String photo;
+  final String photoLabel;
+  final VoidCallback onPhoto;
 
   @override
   Widget build(BuildContext context) {
@@ -528,12 +603,11 @@ class _Hero extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 26),
       child: Row(
         children: [
-          Container(
-            width: 66,
-            height: 66,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(color: colors.menta, borderRadius: BorderRadius.circular(20)),
-            child: Text(initial, style: const TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 28, color: Color(0xFF2C3A33))),
+          Column(
+            children: [
+              ProfilePhoto(photo: photo, initial: initial, size: 66, radius: 20, background: colors.menta),
+              TextButton(onPressed: onPhoto, child: Text(photoLabel, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 12, color: colors.mentaD))),
+            ],
           ),
           const SizedBox(width: 15),
           Expanded(
@@ -662,6 +736,7 @@ class _KidEditorState extends State<_KidEditor> {
   late int? _month = widget.kid.month;
   late int? _year = widget.kid.year;
   late bool _allergy = widget.kid.allergy;
+  String? _error;
 
   @override
   void dispose() {
@@ -704,7 +779,7 @@ class _KidEditorState extends State<_KidEditor> {
                 ),
               ),
               const SizedBox(width: 8),
-              Expanded(child: _numMenu(colors, pt(lang, 'year'), _year, DateTime.now().year - 17, DateTime.now().year, (value) => setState(() => _year = value))),
+              Expanded(child: _numMenu(colors, pt(lang, 'year'), _year, 2000, DateTime.now().year, (value) => setState(() => _year = value))),
             ],
           ),
           SwitchListTile(
@@ -721,10 +796,18 @@ class _KidEditorState extends State<_KidEditor> {
             style: TextStyle(fontFamily: 'Nunito', fontSize: 15, color: colors.ink),
             decoration: InputDecoration(hintText: pt(lang, 'allergyHint'), hintStyle: TextStyle(fontFamily: 'Nunito', color: colors.text2)),
           ),
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Text(_error!, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, color: colors.brun)),
+          ],
           const SizedBox(height: 14),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: colors.mentaD, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 14)),
             onPressed: () {
+              if (!profileBirthComplete(_day, _month, _year)) {
+                setState(() => _error = pt(lang, 'required'));
+                return;
+              }
               Navigator.pop(
                 context,
                 _Kid(
@@ -734,6 +817,8 @@ class _KidEditorState extends State<_KidEditor> {
                   year: _year,
                   allergy: _allergy,
                   notes: _notes.text.trim(),
+                  needsDetails: false,
+                  details: widget.kid.details,
                 ),
               );
             },

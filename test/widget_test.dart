@@ -68,6 +68,8 @@ void main() {
   });
 
   testWidgets('a father without a profile completes the setup form', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(500, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     final state = AppState();
     state.user = AppUser(
       id: 'familia',
@@ -86,18 +88,80 @@ void main() {
 
     await tester.tap(find.text('Continuar'));
     await tester.pumpAndSettle();
+    expect(find.textContaining('Per continuar, omple:'), findsOneWidget);
+    expect(find.textContaining('Cognom de la família'), findsWidgets);
+    expect(find.text('On viviu?'), findsNothing);
+
+    await tester.enterText(find.byKey(const Key('setup-family')), 'Riba');
+    await tester.enterText(find.byKey(const Key('setup-name')), 'Marta Riba');
+    await tester.ensureVisible(find.text('Mare'));
+    await tester.tap(find.text('Mare'));
+    await tester.scrollUntilVisible(find.byKey(const Key('setup-phone')), 150, scrollable: find.byType(Scrollable).first);
+    await tester.enterText(find.byKey(const Key('setup-phone')), '600000000');
+    await tester.tap(find.text('Continuar'));
+    await tester.pumpAndSettle();
     expect(find.text('On viviu?'), findsOneWidget);
 
+    await tester.enterText(find.byKey(const Key('setup-address')), 'Carrer de la Unió');
+    await tester.ensureVisible(find.text('Selecciona...'));
+    await tester.tap(find.text('Selecciona...'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Encamp (AD200)').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('No').first);
+    await tester.tap(find.text('No').first);
     await tester.tap(find.text('Continuar'));
     await tester.pumpAndSettle();
     expect(find.text('Els teus peques 🌱'), findsOneWidget);
 
+    await tester.enterText(find.byKey(const Key('setup-kid')), 'Pol');
     await tester.tap(find.text('Continuar'));
     await tester.pumpAndSettle();
+    expect(find.text('Gairebé fet ✨'), findsNothing);
+    expect(find.textContaining('Data de naixement'), findsWidgets);
+
+    final scroll = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(find.text('Dia'), 200, scrollable: scroll);
+    await tester.drag(scroll, const Offset(0, -220));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Dia'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('3').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mes'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Gener').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Any'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('${DateTime.now().year}').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continuar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Gairebé fet ✨'), findsOneWidget);
+
+    await tester.tap(find.text('Crear el meu perfil'));
+    await tester.pumpAndSettle();
+    expect(find.text('Perfil creat!'), findsNothing);
+    expect(find.textContaining("Document d'identitat"), findsWidgets);
+
+    await tester.ensureVisible(find.text('Tipus...'));
+    await tester.tap(find.text('Tipus...'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('DNI').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('setup-id-number')), '12345678A');
     await tester.tap(find.text('Crear el meu perfil'));
     await tester.pumpAndSettle();
 
     expect(find.text('Perfil creat!'), findsOneWidget);
+    expect(state.user!.perfil['documentTipus'], 'dni');
+    expect(state.user!.perfil['documentNumero'], '12345678A');
+    final infants = state.user!.perfil['infants'] as List;
+    final child = infants.first as Map;
+    expect(child['dia'], 3);
+    expect(child['mes'], 1);
+    expect(child['any'], DateTime.now().year);
     expect(state.user!.perfilCompleto, isFalse);
 
     await tester.tap(find.text("Entrar a l'app →"));
@@ -148,6 +212,8 @@ void main() {
     await tester.tap(find.text('Continuar →'));
     await tester.pumpAndSettle();
     expect(find.text('Pas 2 de 8 · Dies i hores'), findsOneWidget);
+    final slots = tester.widget<DropdownButton<String>>(find.byType(DropdownButton<String>).first).items!.map((item) => item.value);
+    expect(slots, containsAll(['09:00', '09:30', '10:00']));
 
     await tester.tap(find.text('Dilluns'));
     await tester.tap(find.text('Dimecres'));
@@ -265,6 +331,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('PAS 2 DE 8 · DATA I HORARI'), findsOneWidget);
+    await tester.tap(find.text('17:00'));
+    await tester.pumpAndSettle();
+    expect(find.text('17:30'), findsWidgets);
+    await tester.tap(find.text('17:00').last);
+    await tester.pumpAndSettle();
     expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Continuar →')).onPressed, isNull);
     await tester.tap(find.byKey(const Key('event-date')));
     await tester.pumpAndSettle();
@@ -320,12 +391,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('EL MEU COMPTE'), findsOneWidget);
     expect(find.text('Marta Riba'), findsOneWidget);
-    expect(find.text('AVIAT'), findsWidgets);
+    expect(find.text('Ajuda i atenció al client'), findsOneWidget);
 
     await tester.tap(find.text('El meu perfil'));
     await tester.pumpAndSettle();
     expect(find.text('DADES DE LA FAMÍLIA'), findsOneWidget);
+    expect(find.textContaining('DOCUMENT'), findsOneWidget);
     expect(find.text('Desar canvis'), findsOneWidget);
+    await tester.drag(find.byType(ListView).last, const Offset(0, -500));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('profile-id-type')).hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('DNI').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('profile-id-number')), '99887766B');
     await tester.tap(find.text('+ Afegir infant'));
     await tester.pumpAndSettle();
     expect(find.text('Nou infant'), findsOneWidget);
@@ -333,10 +412,16 @@ void main() {
     await tester.pumpAndSettle();
     final infants = state.user!.perfil['infants'];
     expect(infants, isA<List>().having((list) => list.length, 'length', 1));
+    expect(state.user!.perfil['documentTipus'], 'dni');
+    expect(state.user!.perfil['documentNumero'], '99887766B');
 
     await tester.tap(find.byIcon(Icons.chevron_left).hitTestable());
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('Tancar sessió'), 400);
+    expect(find.text('Mode fosc'), findsOneWidget);
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(state.themeOverride, Brightness.dark);
     await tester.tap(find.text('Termes i condicions'));
     await tester.pumpAndSettle();
     expect(find.text("Termes i condicions d'ús"), findsOneWidget);
@@ -389,7 +474,7 @@ void main() {
         padreId: 'familia',
         padreNombre: 'Marta Riba',
         tipoServicio: 'ocasional',
-        fecha: DateTime(2026, 10, 8),
+        fecha: DateTime.now().add(const Duration(days: 2)),
         horaInicio: '16:00',
         horaFin: '19:00',
         numeroNinos: 2,
@@ -491,6 +576,15 @@ void main() {
     expect(find.text('Júlia Lima'), findsWidgets);
     expect(find.text('Fundadora'), findsOneWidget);
     expect(find.text('Qui és'), findsOneWidget);
+    expect(find.textContaining('Ha estudiat psicologia'), findsOneWidget);
+    await tester.ensureVisible(find.text('ES'));
+    await tester.tap(find.text('ES'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Ha estudiado psicología'), findsOneWidget);
+    expect(find.textContaining('Ha estudiat psicologia'), findsNothing);
+    await tester.tap(find.text('EN'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('She studied psychology'), findsOneWidget);
     expect(find.text('Reservar un servei'), findsOneWidget);
   });
 
@@ -588,7 +682,7 @@ void main() {
 
     expect(find.text("Servei d'Urgència"), findsOneWidget);
     expect(find.text('Encamp'), findsOneWidget);
-    expect(find.text('45,00 €'), findsOneWidget);
+    expect(find.text('EL TEU PAGAMENT'), findsNothing);
     await tester.tap(find.text('Acceptar'));
     await tester.pumpAndSettle();
 
@@ -663,13 +757,32 @@ void main() {
         padreId: 'familia',
         padreNombre: 'Marta Riba',
         tipoServicio: 'ocasional',
-        fecha: DateTime(2026, 10, 10),
+        fecha: DateTime(2026, 12, 10),
         horaInicio: '16:00',
         horaFin: '19:00',
         numeroNinos: 1,
         direccionServicio: 'Carrer de la Unió',
         canguroId: 'laia',
         canguroNombre: 'Laia Serra',
+        estado: 'confirmada',
+        estadoPago: 'pagada',
+      ),
+    );
+    state.bookings.add(
+      Booking(
+        id: 'r-wait',
+        padreId: 'familia',
+        padreNombre: 'Marta Riba',
+        tipoServicio: 'ocasional',
+        fecha: DateTime(2026, 12, 12),
+        horaInicio: '10:00',
+        horaFin: '13:00',
+        numeroNinos: 1,
+        direccionServicio: 'Carrer Major',
+        canguroId: 'carla',
+        canguroNombre: 'Carla Puig',
+        estado: 'pendiente',
+        estadoPago: 'pendiente',
       ),
     );
     await tester.pumpWidget(CangurApp(state: state));
@@ -682,9 +795,15 @@ void main() {
     await tester.tap(find.text('Xat amb la meva cangur'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Laia Serra'), findsOneWidget);
-    expect(find.text('Comença la conversa'), findsOneWidget);
-    await tester.tap(find.text('Laia Serra'));
+    expect(find.text('Encara no hi ha cap conversa'), findsOneWidget);
+    expect(find.text('Laia Serra'), findsNothing);
+    expect(find.text('Carla Puig'), findsNothing);
+    await tester.tap(find.byIcon(Icons.chevron_left).hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reserves'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('booking-chat-r-wait')), findsNothing);
+    await tester.tap(find.byKey(const Key('booking-chat-r-chat')));
     await tester.pumpAndSettle();
 
     expect(find.text('Fotos només per a la família'), findsOneWidget);
@@ -697,6 +816,37 @@ void main() {
     expect(state.messagesFor('r-chat'), hasLength(1));
     expect(state.messagesFor('r-chat').single.remitenteId, 'familia');
     expect(state.chatPreviews['r-chat']?.ultimoMensaje, 'Hola Laia');
+
+    await tester.tap(find.byIcon(Icons.chevron_left).hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Menú'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Xat amb la meva cangur'), 300);
+    await tester.tap(find.text('Xat amb la meva cangur'));
+    await tester.pumpAndSettle();
+    expect(find.text('Laia Serra'), findsOneWidget);
+    expect(find.text('Hola Laia'), findsWidgets);
+    expect(find.text('Carla Puig'), findsNothing);
+  });
+
+  testWidgets('a father sends a message to support', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(500, 1600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final state = AppState();
+    state.user = state.users.firstWhere((user) => user.email == 'familia@moncangur.ad');
+    await tester.pumpWidget(CangurApp(state: state));
+    tester.state<NavigatorState>(find.byType(Navigator)).pushNamed('/father');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Menú'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Ajuda i atenció al client'), 300);
+    await tester.tap(find.text('Ajuda i atenció al client'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('support-input')), 'Necessito ajuda');
+    await tester.tap(find.byIcon(Icons.send));
+    await tester.pumpAndSettle();
+    expect(find.text('Necessito ajuda'), findsOneWidget);
+    expect(state.messagesFor('atencio-${state.user!.id}'), hasLength(1));
   });
 
   testWidgets('admin home shows totals and upcoming bookings', (tester) async {
@@ -737,45 +887,221 @@ void main() {
     tester.state<NavigatorState>(find.byType(Navigator)).pushNamed('/admin');
     await tester.pumpAndSettle();
 
-    expect(find.text('Total cangurs'), findsOneWidget);
-    expect(find.text('3'), findsOneWidget);
-    expect(find.text('Total reserves'), findsOneWidget);
-    expect(find.text('7'), findsOneWidget);
-    expect(find.text('Properes'), findsOneWidget);
-    expect(find.text('Servei Ocasional'), findsOneWidget);
-    expect(find.text('Família Cinc'), findsOneWidget);
-    expect(find.text('Família Sisena'), findsNothing);
-    expect(find.text('Marta Riba'), findsWidgets);
-    expect(find.text('Laia Serra'), findsWidgets);
+    expect(find.text('Hola, equip 👋'), findsOneWidget);
+    expect(find.text('Sol·licituds de pressupost pendents'), findsOneWidget);
+    expect(find.text('0'), findsOneWidget);
+    expect(find.textContaining('No hi ha sol·licituds pendents'), findsOneWidget);
+    expect(find.textContaining('Avui (0)'), findsOneWidget);
+    expect(find.textContaining('Pendents (6)'), findsOneWidget);
+    expect(find.textContaining('A realitzar (0)'), findsOneWidget);
+    expect(find.textContaining('Fetes (1)'), findsOneWidget);
     expect(find.text('Tancar sessió'), findsNothing);
-    expect(find.text('Inici'), findsOneWidget);
-    expect(find.text('Reserves'), findsOneWidget);
+    await tester.tap(find.textContaining('Pendents (6)'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Família Cinc'), findsOneWidget);
+    expect(find.textContaining('Laia Serra'), findsWidgets);
+    await tester.tap(find.textContaining('Fetes (1)'));
+    await tester.pumpAndSettle();
+    expect(find.text('FETA'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.menu));
     await tester.pumpAndSettle();
     expect(find.text('Tancar sessió'), findsOneWidget);
-    expect(find.text('ADMIN'), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.chevron_left));
+    expect(find.text('ADMIN'), findsWidgets);
+    expect(find.text('Les nostres famílies'), findsOneWidget);
+    expect(find.text('Les nostres cangurs'), findsOneWidget);
+    expect(find.text('Supervisió de xats'), findsOneWidget);
+    await tester.tap(find.text('Les nostres famílies'));
     await tester.pumpAndSettle();
-    expect(find.text('Tancar sessió'), findsNothing);
-    await tester.tap(find.text('Reserves'));
+    expect(find.text('Marta Riba'), findsOneWidget);
+    await tester.tap(find.text('Marta Riba'));
     await tester.pumpAndSettle();
-    expect(find.text('Les meves reserves'), findsOneWidget);
-    expect(find.textContaining('Properes (7)'), findsOneWidget);
-    expect(find.textContaining('Historial (0)'), findsOneWidget);
-    expect(find.text('Xat família i cangur'), findsWidgets);
-    await tester.tap(find.text('Xat família i cangur').first);
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('chat-input')), findsOneWidget);
+    expect(find.text('Obrir xat amb la família'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.chevron_left).hitTestable());
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Família Sisena'), 400);
-    expect(find.text('Família Sisena'), findsOneWidget);
-    await tester.tap(find.text('Inici'));
+    await tester.tap(find.byIcon(Icons.chevron_left).hitTestable());
     await tester.pumpAndSettle();
     await tester.tap(find.text('EN'));
     await tester.pumpAndSettle();
-    expect(find.text('Total nannies'), findsOneWidget);
-    expect(find.text('Upcoming'), findsOneWidget);
-    expect(find.text('Occasional service'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.chevron_left).hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('Hi, team 👋'), findsOneWidget);
+    expect(find.textContaining('Pending (6)'), findsOneWidget);
+  });
+
+  testWidgets('admin reads a family chat in supervision', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(500, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final state = AppState();
+    state.user = state.users.firstWhere((user) => user.email == 'admin@moncangur.ad');
+    final family = state.users.firstWhere((user) => user.id == 'familia');
+    family.perfil['apellidoFamilia'] = 'García';
+    state.bookings.add(Booking(
+      id: 'r-sup',
+      padreId: 'familia',
+      padreNombre: 'Marta Riba',
+      tipoServicio: 'ocasional',
+      fecha: DateTime.now(),
+      horaInicio: '16:00',
+      horaFin: '19:00',
+      numeroNinos: 1,
+      direccionServicio: 'Encamp',
+      canguroId: 'laia',
+      canguroNombre: 'Paula',
+      estado: 'confirmada',
+      estadoPago: 'pagada',
+    ));
+    state.messagesByChat['r-sup'] = [
+      ChatMessage(id: 'm1', remitenteId: 'familia', fecha: DateTime.now(), texto: 'El Pol és al·lèrgic'),
+    ];
+    await tester.pumpWidget(CangurApp(state: state));
+    tester.state<NavigatorState>(find.byType(Navigator)).pushNamed('/admin');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.menu));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Supervisió de xats'));
+    await tester.pumpAndSettle();
+    expect(find.text('Família García'), findsOneWidget);
+    expect(find.textContaining('Paula'), findsOneWidget);
+    await tester.tap(find.text('Família García'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mode supervisió · només lectura. Veus la conversa entre la família i la cangur. No pots escriure-hi.'), findsOneWidget);
+    expect(find.text('El Pol és al·lèrgic'), findsOneWidget);
+    expect(find.text('Paula (cangur)'), findsNothing);
+    expect(find.byIcon(Icons.send), findsNothing);
+  });
+
+  testWidgets('admin can choose a photo for a family chat', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(500, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final state = AppState();
+    state.user = state.users.firstWhere((user) => user.email == 'admin@moncangur.ad');
+    await tester.pumpWidget(CangurApp(state: state));
+    tester.state<NavigatorState>(find.byType(Navigator)).pushNamed('/admin');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.menu));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Atenció a famílies'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Marta Riba'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.attach_file));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Foto'));
+    await tester.pumpAndSettle();
+    expect(find.text('Galeria de fotos (maqueta)'), findsNothing);
+    expect(find.text('Càmera'), findsOneWidget);
+    expect(find.text('Galeria'), findsOneWidget);
+  });
+
+  testWidgets('a cangur opens the family profile from a request', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(500, 1600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final state = AppState();
+    state.user = state.users.firstWhere((user) => user.email == 'cangur@moncangur.ad');
+    final family = state.users.firstWhere((user) => user.id == 'familia');
+    family.perfil
+      ..['apellidoFamilia'] = 'Soler'
+      ..['nombreCompleto'] = 'Marta Riba'
+      ..['parentiu'] = 'mare'
+      ..['consentimentImatge'] = 'cap'
+      ..['parroquia'] = 'Encamp'
+      ..['animales'] = false
+      ..['infants'] = [
+        {
+          'nom': 'Pol',
+          'naix': '2022-04-01',
+          'escola': 'Escola Andorrana',
+          'com': 'Curiós',
+          'rutines': 'Sopar a les 20 h',
+          'calma': 'Un conte',
+          'allergies': 'fruits secs',
+        },
+      ];
+    state.bookings.add(Booking(
+      id: 'req-family',
+      padreId: 'familia',
+      padreNombre: 'Família Soler',
+      tipoServicio: 'ocasional',
+      fecha: DateTime.now().add(const Duration(days: 2)),
+      horaInicio: '18:00',
+      horaFin: '21:00',
+      numeroNinos: 1,
+      direccionServicio: 'Carrer Major, Encamp',
+      canguroId: 'laia',
+      canguroNombre: 'Laia Serra',
+      estadoPago: 'pagada',
+      total: 40,
+    ));
+    await tester.pumpWidget(CangurApp(state: state));
+    tester.state<NavigatorState>(find.byType(Navigator)).pushNamed('/cangur');
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Veure perfil de la família i de l\'infant'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Família Soler'), findsOneWidget);
+    expect(find.textContaining('Al·lèrgia important'), findsOneWidget);
+    expect(find.textContaining('fruits secs'), findsWidgets);
+    expect(find.text('No autoritza fotos dels infants'), findsOneWidget);
+    expect(find.text('Pol'), findsOneWidget);
+    expect(find.text('Mare'), findsOneWidget);
+    expect(find.text('No'), findsOneWidget);
+    await tester.tap(find.text('Obrir xat amb la família'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Fotos dels infants: No autoritza'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.chevron_left).hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.chevron_left).hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Acceptar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.menu));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Les meves reserves'));
+    await tester.pumpAndSettle();
+    expect(find.text('Veure perfil de la família i de l\'infant'), findsOneWidget);
+    expect(find.byIcon(Icons.chat_bubble_outline), findsWidgets);
+  });
+
+  testWidgets('admin sees a pending family support chat first', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(500, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final state = AppState();
+    state.user = state.users.firstWhere((user) => user.email == 'admin@moncangur.ad');
+    state.users.add(AppUser(
+      id: 'pare2',
+      nombre: 'Joan Costa',
+      email: 'joan@moncangur.ad',
+      password: 'demo1234',
+      role: UserRole.father,
+    ));
+    state.chatPreviews['atencio-pare2'] = ChatPreview(
+      reservaId: 'atencio-pare2',
+      chatId: 'atencio-pare2',
+      ultimoMensaje: 'Necessito ajuda',
+      ultimoMensajeFecha: DateTime.now(),
+      vistoPor: const ['pare2'],
+    );
+    await tester.pumpWidget(CangurApp(state: state));
+    tester.state<NavigatorState>(find.byType(Navigator)).pushNamed('/admin');
+    await tester.pumpAndSettle();
+
+    expect(find.text('Tens 1 xats pendents de llegir'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.menu));
+    await tester.pumpAndSettle();
+    expect(find.text('1'), findsOneWidget);
+    await tester.tap(find.text('Atenció a famílies'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Pendent'), findsOneWidget);
+    expect(find.text('Necessito ajuda'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('Joan Costa')).dy, lessThan(tester.getTopLeft(find.text('Marta Riba')).dy));
+
+    await tester.tap(find.text('Joan Costa'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.chevron_left).hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('Pendent'), findsNothing);
   });
 }

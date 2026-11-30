@@ -1,4 +1,5 @@
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 
 /// Client config for the Firebase project `moncangur`.
 class RecoveredFirebaseOptions {
@@ -10,14 +11,25 @@ class RecoveredFirebaseOptions {
   static const storageBucket = 'moncangur.firebasestorage.app';
 }
 
-const firebaseOptions = FirebaseOptions(
-  apiKey: RecoveredFirebaseOptions.apiKey,
-  appId: RecoveredFirebaseOptions.appId,
-  messagingSenderId: RecoveredFirebaseOptions.messagingSenderId,
-  projectId: RecoveredFirebaseOptions.projectId,
-  authDomain: RecoveredFirebaseOptions.authDomain,
-  storageBucket: RecoveredFirebaseOptions.storageBucket,
-);
+FirebaseOptions get firebaseOptions {
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    return const FirebaseOptions(
+      apiKey: 'AIzaSyBFznHM9hYAO4-l2Qb2QpBvTvaI0Bhnwo8',
+      appId: '1:922984930491:android:ad4ada6089f3bd9f6f1d9e',
+      messagingSenderId: RecoveredFirebaseOptions.messagingSenderId,
+      projectId: RecoveredFirebaseOptions.projectId,
+      storageBucket: RecoveredFirebaseOptions.storageBucket,
+    );
+  }
+  return const FirebaseOptions(
+    apiKey: RecoveredFirebaseOptions.apiKey,
+    appId: RecoveredFirebaseOptions.appId,
+    messagingSenderId: RecoveredFirebaseOptions.messagingSenderId,
+    projectId: RecoveredFirebaseOptions.projectId,
+    authDomain: RecoveredFirebaseOptions.authDomain,
+    storageBucket: RecoveredFirebaseOptions.storageBucket,
+  );
+}
 
 /// Firestore collections and fields named in the compiled client.
 const recoveredCollections = <String, List<String>>{

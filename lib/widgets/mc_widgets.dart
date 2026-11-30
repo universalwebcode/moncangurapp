@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
@@ -11,6 +13,64 @@ class AppScope extends InheritedNotifier<AppState> {
     final scope = context.dependOnInheritedWidgetOfExactType<AppScope>();
     assert(scope != null, 'AppScope missing');
     return scope!.notifier!;
+  }
+}
+
+class AppearanceSwitch extends StatelessWidget {
+  const AppearanceSwitch({
+    required this.card,
+    required this.ink,
+    required this.line,
+    required this.iconBg,
+    required this.iconColor,
+    this.shadow,
+    super.key,
+  });
+
+  final Color card;
+  final Color ink;
+  final Color line;
+  final Color iconBg;
+  final Color iconColor;
+  final Color? shadow;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final dark = MediaQuery.platformBrightnessOf(context) == Brightness.dark;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 22),
+      padding: const EdgeInsets.fromLTRB(15, 10, 10, 10),
+      decoration: BoxDecoration(
+        color: card,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: line, width: 1.5),
+        boxShadow: [BoxShadow(color: shadow ?? const Color(0x0D000000), blurRadius: 8, offset: const Offset(0, 2))],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: iconBg, borderRadius: BorderRadius.circular(11)),
+            child: Icon(dark ? Icons.dark_mode_outlined : Icons.light_mode_outlined, size: 20, color: iconColor),
+          ),
+          const SizedBox(width: 13),
+          Expanded(child: Text(state.tr('darkMode'), style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, fontSize: 15, color: ink))),
+          Switch(
+            value: dark,
+            thumbColor: const WidgetStatePropertyAll(Colors.white),
+            trackColor: WidgetStateProperty.resolveWith((states) {
+              if (states.contains(WidgetState.selected)) return const Color(0xFF8CA598);
+              return line;
+            }),
+            trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+            onChanged: state.setDarkMode,
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -188,4 +248,57 @@ Color statusColor(Booking booking) {
   if (booking.estadoPago == 'fallido') return AppColors.danger;
   if (booking.estado == 'presupuesto') return AppColors.teal;
   return AppColors.brown;
+}
+
+class ProfilePhoto extends StatelessWidget {
+  const ProfilePhoto({required this.photo, required this.initial, required this.size, required this.radius, required this.background, super.key});
+
+  final String photo;
+  final String initial;
+  final double size;
+  final double radius;
+  final Color background;
+
+  @override
+  Widget build(BuildContext context) {
+    final raw = photo.trim();
+    Widget? image;
+    if (raw.startsWith('data:') && raw.contains(',')) {
+      try {
+        image = Image.memory(base64Decode(raw.split(',').last), width: size, height: size, fit: BoxFit.cover);
+      } catch (_) {
+        image = null;
+      }
+    } else if (raw.startsWith('http')) {
+      image = Image.network(raw, width: size, height: size, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.shrink());
+    }
+    return Container(
+      width: size,
+      height: size,
+      clipBehavior: Clip.antiAlias,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(radius)),
+      child: image ?? Text(initial, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: size * 0.42, color: const Color(0xFF2C3A33))),
+    );
+  }
+}
+
+class UnreadCount extends StatelessWidget {
+  const UnreadCount(this.count, {this.badgeKey, super.key});
+
+  final int count;
+  final Key? badgeKey;
+
+  @override
+  Widget build(BuildContext context) {
+    if (count <= 0) return const SizedBox.shrink();
+    return Container(
+      key: badgeKey,
+      constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: const Color(0xFF8CA598), borderRadius: BorderRadius.circular(999)),
+      child: Text('$count', style: const TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 11.5, color: Colors.white)),
+    );
+  }
 }

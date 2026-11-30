@@ -1,12 +1,13 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import 'package:image_picker/image_picker.dart';
+
 import '../l10n/chat_copy.dart';
 import '../models/models.dart';
-import '../services/child_photo.dart';
+import '../services/chat_media.dart';
+import '../widgets/chat_photo.dart';
 import '../widgets/mc_widgets.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -33,18 +34,34 @@ class _ChatScreenState extends State<ChatScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _bind());
   }
 
+  Booking _booking() {
+    final state = AppScope.of(context);
+    for (final booking in state.bookings) {
+      if (booking.id == widget.booking.id) return booking;
+    }
+    return widget.booking;
+  }
+
   Future<void> _bind() async {
     final state = AppScope.of(context);
+    if (!serviceChatOpen(_booking())) return;
     final id = await state.openChat(widget.booking);
+    await state.markChatSeen(widget.booking.id);
     if (!mounted) return;
     setState(() => _chatId = id);
+    _attach(id);
+  }
+
+  void _attach(String id) {
+    final state = AppScope.of(context);
     _messagesSub?.cancel();
-    _messagesSub = state.watchMessages(id)?.listen(
-      (messages) {
-        if (mounted) setState(() => _remote = messages);
-      },
-      onError: (_) {},
-    );
+    _messagesSub = state.watchMessages(id)?.listen((messages) {
+      if (!mounted) return;
+      setState(() {
+        if (messages.isEmpty && (_remote?.isNotEmpty ?? false)) return;
+        _remote = messages;
+      });
+    }, onError: (_) {});
   }
 
   @override
@@ -56,37 +73,65 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _send() async {
     final text = _input.text.trim();
-    if (text.isEmpty || _sending) return;
+    if (text.isEmpty || _sending || !serviceChatOpen(_booking())) return;
     final state = AppScope.of(context);
     setState(() => _sending = true);
+    final id = await state.openChat(widget.booking);
+    if (!mounted) return;
+    _chatId = id;
+    _attach(id);
     final error = await state.sendChatMessage(chatId: _chatId, reservaId: widget.booking.id, texto: text);
     if (!mounted) return;
-    setState(() => _sending = false);
     if (error != null) {
-      state.flash(state.tr(error));
+      setState(() {
+        _sending = false;
+        _note = cx(state.lang, 'sendFailed');
+      });
       return;
     }
     _input.clear();
-    setState(() => _note = null);
+    setState(() {
+      _sending = false;
+      _note = null;
+      _remote = List.of(state.messagesFor(widget.booking.id));
+    });
   }
 
   Future<void> _sendPhoto() async {
-    if (_photoPerm() == 'red' || _sending) return;
-    final photo = await pickChildPhoto();
-    if (!mounted || photo == null) return;
-    if (photo.length > 700000) {
+    if (_photoPerm() == 'red' || _sending || !serviceChatOpen(_booking())) return;
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      backgroundColor: const Color(0xFFFAF8F5),
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(leading: const Icon(Icons.photo_camera_outlined), title: Text(cx(AppScope.of(context).lang, 'camera')), onTap: () => Navigator.pop(context, ImageSource.camera)),
+            ListTile(leading: const Icon(Icons.photo_library_outlined), title: Text(cx(AppScope.of(context).lang, 'gallery')), onTap: () => Navigator.pop(context, ImageSource.gallery)),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || source == null) return;
+    final bytes = await pickChatImage(source);
+    if (!mounted || bytes == null) return;
+    if (bytes.isEmpty) {
       setState(() => _note = cx(AppScope.of(context).lang, 'photoBig'));
       return;
     }
     final state = AppScope.of(context);
     setState(() => _sending = true);
-    final error = await state.sendChatMessage(chatId: _chatId, reservaId: widget.booking.id, texto: '', imageUrl: photo);
+    final id = await state.openChat(widget.booking);
+    if (!mounted) return;
+    _chatId = id;
+    _attach(id);
+    final error = await state.sendChatMessage(chatId: _chatId, reservaId: widget.booking.id, texto: '', fileBytes: bytes, contentType: 'image/jpeg');
     if (!mounted) return;
     setState(() {
       _sending = false;
-      _note = error == null ? null : state.tr(error);
+      _note = error == null ? null : cx(state.lang, 'sendFailed');
+      if (error == null) _remote = List.of(state.messagesFor(widget.booking.id));
     });
-    if (error != null) state.flash(state.tr(error));
   }
 
   String _photoPerm() {
@@ -101,7 +146,8 @@ class _ChatScreenState extends State<ChatScreen> {
     final state = AppScope.of(context);
     final lang = state.lang;
     final colors = _Look.of(context);
-    final booking = widget.booking;
+    final booking = _booking();
+    final open = serviceChatOpen(booking);
     final carerView = state.user?.role == UserRole.cangur;
     final family = booking.padreNombre.trim();
     final name = carerView ? (family.isEmpty ? cx(lang, 'theFamily') : family) : _name(state, booking);
@@ -169,9 +215,18 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   ),
                 ),
-                Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 0), child: _permBanner(colors, lang, perm)),
-                Expanded(child: _thread(colors, lang, messages, state.user?.id ?? '', carerView)),
-                _composer(colors, lang, perm),
+                if (!open)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(28, 48, 28, 24),
+                      child: Text(cx(lang, 'chatLocked'), textAlign: TextAlign.center, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, fontSize: 15, height: 1.45, color: colors.text)),
+                    ),
+                  )
+                else ...[
+                  Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 0), child: _permBanner(colors, lang, perm)),
+                  Expanded(child: _thread(colors, lang, messages, state.user?.id ?? '', carerView)),
+                  _composer(colors, lang, perm),
+                ],
               ],
             ),
           ),
@@ -206,10 +261,6 @@ class _ChatScreenState extends State<ChatScreen> {
                 Text(heading, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 13.5, color: tone)),
                 const SizedBox(height: 2),
                 Text(detail, style: TextStyle(fontFamily: 'Nunito', fontSize: 12.5, height: 1.45, color: colors.text)),
-                if (_note != null) ...[
-                  const SizedBox(height: 6),
-                  Text(_note!, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, fontSize: 12, color: tone)),
-                ],
               ],
             ),
           ),
@@ -258,7 +309,6 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Widget _bubble(_Look colors, ChatMessage message, bool outgoing) {
-    final bytes = _photoBytes(message.imageUrl);
     final time = '${message.fecha.hour.toString().padLeft(2, '0')}:${message.fecha.minute.toString().padLeft(2, '0')}';
     return Align(
       alignment: outgoing ? Alignment.centerRight : Alignment.centerLeft,
@@ -279,9 +329,7 @@ class _ChatScreenState extends State<ChatScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (bytes != null) Padding(padding: const EdgeInsets.only(bottom: 3), child: ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.memory(bytes, width: 210, fit: BoxFit.cover))),
-            if (bytes == null && message.imageUrl.startsWith('http'))
-              Padding(padding: const EdgeInsets.only(bottom: 3), child: ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.network(message.imageUrl, width: 210, fit: BoxFit.cover))),
+            if (chatPhoto(message.imageUrl) != null) chatPhoto(message.imageUrl)!,
             if (message.texto.isNotEmpty) Text(message.texto, style: TextStyle(fontFamily: 'Nunito', fontSize: 14.5, height: 1.45, color: outgoing ? Colors.white : colors.ink)),
             const SizedBox(height: 4),
             Text(time, style: TextStyle(fontFamily: 'Nunito', fontSize: 10.5, color: outgoing ? const Color(0xCCFFFFFF) : colors.text2)),
@@ -297,7 +345,18 @@ class _ChatScreenState extends State<ChatScreen> {
       decoration: BoxDecoration(color: colors.bg, border: Border(top: BorderSide(color: colors.line))),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-        child: Row(
+        child: Column(
+          children: [
+            if (_note != null) ...[
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(_note!, style: const TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, fontSize: 12.5, color: Color(0xFF9A3B2F))),
+                ),
+              ),
+            ],
+            Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             Material(
@@ -321,6 +380,7 @@ class _ChatScreenState extends State<ChatScreen> {
             const SizedBox(width: 10),
             Expanded(
               child: TextField(
+                enabled: true,
                 key: const Key('chat-input'),
                 controller: _input,
                 minLines: 1,
@@ -349,6 +409,8 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ),
           ],
+            ),
+          ],
         ),
       ),
     );
@@ -370,15 +432,6 @@ TextSpan _marked(String source, TextStyle base, TextStyle bold) {
       for (var i = 0; i < parts.length; i++) TextSpan(text: parts[i], style: i.isOdd ? bold : base),
     ],
   );
-}
-
-Uint8List? _photoBytes(String photo) {
-  if (!photo.contains(',')) return null;
-  try {
-    return base64Decode(photo.split(',').last);
-  } catch (_) {
-    return null;
-  }
 }
 
 class _Look {

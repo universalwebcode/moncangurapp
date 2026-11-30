@@ -1,4 +1,5 @@
 import '../models/models.dart';
+import 'team_bio_i18n.dart';
 
 class TeamStory {
   const TeamStory({
@@ -15,6 +16,7 @@ class TeamStory {
     this.experienciaAnos = 0,
     this.userId,
     this.photoUrl,
+    this.bios = const {},
   });
 
   final String slug;
@@ -30,8 +32,33 @@ class TeamStory {
   final int experienciaAnos;
   final String? userId;
   final String? photoUrl;
+  final Map<String, BioCopy> bios;
 
   String get firstName => nombre.split(' ').first;
+
+  bool hasLanguage(String code) {
+    if (code == 'ca') return text('ca').qui.trim().isNotEmpty;
+    final own = bios[code];
+    if (own != null && own.qui.trim().isNotEmpty) return true;
+    final local = teamBio(slug, code);
+    return local != null && local.qui.trim().isNotEmpty;
+  }
+
+  BioCopy text(String code) {
+    final fallback = code == 'ca'
+        ? BioCopy(rol: rol, qui: qui, trayectoria: trayectoria, agrada: agrada, puntFort: puntFort)
+        : (teamBio(slug, code) ?? text('ca'));
+    final own = bios[code];
+    if (own == null || own.qui.trim().isEmpty) return fallback;
+    String pick(String value, String spare) => value.trim().isNotEmpty ? value.trim() : spare;
+    return BioCopy(
+      rol: pick(own.rol, fallback.rol),
+      qui: own.qui.trim(),
+      trayectoria: pick(own.trayectoria, fallback.trayectoria),
+      agrada: pick(own.agrada, fallback.agrada),
+      puntFort: pick(own.puntFort, fallback.puntFort),
+    );
+  }
 
   TeamStory link(CangurProfile profile) {
     return TeamStory(
@@ -48,8 +75,34 @@ class TeamStory {
       experienciaAnos: profile.aniosExperiencia > 0 ? profile.aniosExperiencia : experienciaAnos,
       userId: profile.userId,
       photoUrl: profile.photoUrl,
+      bios: {...bios, ...profile.bios},
     );
   }
+}
+
+BioCopy bioFor(CangurProfile profile, String code) {
+  final stored = profile.bios[code];
+  if (stored != null && stored.qui.trim().isNotEmpty) return stored;
+  final story = storyFor(profile);
+  if (story != null) return story.text(code);
+  if (code != 'ca') return bioFor(profile, 'ca');
+  return BioCopy(
+    rol: profile.rol,
+    qui: profile.qui.trim().isNotEmpty ? profile.qui.trim() : profile.descripcionPersonal,
+    trayectoria: profile.trayectoria,
+    agrada: profile.agrada,
+    puntFort: profile.puntFort,
+  );
+}
+
+bool bioReady(CangurProfile profile, String code) {
+  if (code == 'ca') return bioFor(profile, 'ca').qui.trim().isNotEmpty;
+  final stored = profile.bios[code];
+  if (stored != null && stored.qui.trim().isNotEmpty) return true;
+  final story = storyFor(profile);
+  if (story == null) return false;
+  final local = teamBio(story.slug, code);
+  return local != null && local.qui.trim().isNotEmpty;
 }
 
 const teamStories = <TeamStory>[
@@ -198,6 +251,7 @@ List<TeamStory> showcaseTeam(List<CangurProfile> remote) {
         experienciaAnos: profile.aniosExperiencia,
         userId: profile.userId,
         photoUrl: profile.photoUrl,
+        bios: profile.bios,
       ),
     );
     index++;

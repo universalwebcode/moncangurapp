@@ -15,18 +15,36 @@ class CangurScreen extends StatefulWidget {
   State<CangurScreen> createState() => _CangurScreenState();
 }
 
-class _CangurScreenState extends State<CangurScreen> {
+class _CangurScreenState extends State<CangurScreen> with WidgetsBindingObserver {
   int _index = 0;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final state = AppScope.of(context);
-      state.refreshCanguros();
-      state.refreshBookings();
-    });
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reload());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _reload();
+  }
+
+  void _reload() {
+    if (!mounted) return;
+    final state = AppScope.of(context);
+    state.refreshCanguros();
+    state.refreshBookings();
+    state.listenChatPreviews();
+    state.refreshChatPreviews();
+    state.registerPush();
+    state.listenNotices();
   }
 
   void _openAvailability() {
@@ -80,7 +98,10 @@ class _CangurScreenState extends State<CangurScreen> {
           selectedIndex: _index,
           backgroundColor: colors.card,
           indicatorColor: colors.menta,
-          onDestinationSelected: (value) => setState(() => _index = value),
+          onDestinationSelected: (value) {
+            setState(() => _index = value);
+            if (value == 0) _reload();
+          },
           destinations: [
             NavigationDestination(icon: Icon(Icons.home_outlined, color: colors.mentaD), label: cg(state.lang, 'home')),
             NavigationDestination(icon: Icon(Icons.person_outline, color: colors.mentaD), label: state.tr('profile')),

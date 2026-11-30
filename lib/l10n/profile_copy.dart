@@ -4,10 +4,10 @@ const _profile = <String, List<String>>{
   'step': ['Pas {n} de 4', 'Paso {n} de 4', 'Step {n} of 4', 'Étape {n} sur 4'],
   'hello': ['Hola! Comencem 👋', '¡Hola! Empezamos 👋', 'Hi! Let’s start 👋', 'Salut ! On commence 👋'],
   'helloSub': [
-    'Uns pocs tocs i ja tindràs el teu perfil. La resta la pots completar quan vulguis.',
-    'Unos pocos toques y ya tendrás tu perfil. El resto lo puedes completar cuando quieras.',
-    'A few taps and your profile is ready. You can fill in the rest whenever you want.',
-    'Quelques touches et ton profil est prêt. Tu pourras compléter le reste quand tu veux.',
+    'Necessitem aquestes dades per crear el perfil de la família.',
+    'Necesitamos estos datos para crear el perfil de la familia.',
+    'We need these details to create the family profile.',
+    'Nous avons besoin de ces données pour créer le profil de la famille.',
   ],
   'familyName': ['Cognom de la família', 'Apellido de la familia', 'Family name', 'Nom de famille'],
   'familyHint': [
@@ -150,10 +150,10 @@ const _profile = <String, List<String>>{
   'idNumber': ['Número', 'Número', 'Number', 'Numéro'],
   'nationality': ['Nacionalitat', 'Nacionalidad', 'Nationality', 'Nationalité'],
   'idHint': [
-    "Ho demanem un cop, per poder facturar. No apareix a l'app.",
-    'Lo pedimos una vez, para poder facturar. No aparece en la app.',
-    'We ask once, so we can invoice. It does not appear in the app.',
-    'Nous le demandons une fois, pour facturer. Ça n’apparaît pas dans l’app.',
+    'El necessitem per facturar. El pots consultar i canviar a Mi perfil.',
+    'Lo necesitamos para facturar. Puedes consultarlo y cambiarlo en Mi perfil.',
+    'We need it to invoice. You can view and change it in My profile.',
+    'Nous en avons besoin pour facturer. Tu peux le consulter et le modifier dans Mon profil.',
   ],
   'create': ['Crear el meu perfil', 'Crear mi perfil', 'Create my profile', 'Créer mon profil'],
   'doneTitle': ['Perfil creat!', '¡Perfil creado!', 'Profile created!', 'Profil créé !'],
@@ -183,6 +183,19 @@ const _profile = <String, List<String>>{
   'oneYear': ['1 any', '1 año', '1 year', '1 an'],
   'manyYears': ['{n} anys', '{n} años', '{n} years', '{n} ans'],
   'editKid': ['Editar infant', 'Editar niño', 'Edit child', 'Modifier l’enfant'],
+  'changePhoto': ['Canviar foto', 'Cambiar foto', 'Change photo', 'Changer la photo'],
+  'required': [
+    'Omple tots els camps obligatoris per continuar.',
+    'Rellena todos los campos obligatorios para continuar.',
+    'Fill in every required field to continue.',
+    'Remplis tous les champs obligatoires pour continuer.',
+  ],
+  'missing': [
+    'Per continuar, omple: {fields}.',
+    'Para continuar, rellena: {fields}.',
+    'To continue, fill in: {fields}.',
+    'Pour continuer, remplis : {fields}.',
+  ],
 };
 
 const profileParishes = [
@@ -204,6 +217,15 @@ String pt(AppLang lang, String key) {
 String ptStep(AppLang lang, int step) => pt(lang, 'step').replaceAll('{n}', '$step');
 
 String ptKid(AppLang lang, int index) => pt(lang, 'kid').replaceAll('{n}', '$index');
+
+/// A child birth date needs a real day, month and year, not in the future.
+bool profileBirthComplete(int? day, int? month, int? year) {
+  if (day == null || month == null || year == null) return false;
+  final date = DateTime(year, month, day);
+  if (date.year != year || date.month != month || date.day != day) return false;
+  final today = DateTime.now();
+  return !date.isAfter(DateTime(today.year, today.month, today.day));
+}
 
 List<String> profileMonths(AppLang lang) {
   const months = <List<String>>[

@@ -1,0 +1,90 @@
+{
+  "project_info": {
+    "project_number": "922984930491",
+    "project_id": "moncangur",
+    "storage_bucket": "moncangur.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:922984930491:android:ad4ada6089f3bd9f6f1d9e",
+        "android_client_info": {
+          "package_name": "com.example.cangur_app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "922984930491-92d5q2m40qcnio4jtdi1or9as86s39l2.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBFznHM9hYAO4-l2Qb2QpBvTvaI0Bhnwo8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "922984930491-92d5q2m40qcnio4jtdi1or9as86s39l2.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "922984930491-egff0j35j41slju07cp9nrglnaq5d9om.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.cangurApp"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:922984930491:android:d275342d10e281fb6f1d9e",
+        "android_client_info": {
+          "package_name": "com.mycompany.moncangurapp"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "922984930491-gbghnl6klv9an3br9ddbk9iconstdih2.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.mycompany.moncangurapp",
+            "certificate_hash": "9bbb3186b2189ef16d8f272bdab59362c395cbb4"
+          }
+        },
+        {
+          "client_id": "922984930491-92d5q2m40qcnio4jtdi1or9as86s39l2.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBFznHM9hYAO4-l2Qb2QpBvTvaI0Bhnwo8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "922984930491-92d5q2m40qcnio4jtdi1or9as86s39l2.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "922984930491-egff0j35j41slju07cp9nrglnaq5d9om.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.cangurApp"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

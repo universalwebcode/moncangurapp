@@ -1,5 +1,8 @@
+import 'dart:typed_data';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 
 import '../data/team_cangurs.dart';
 import '../domain/availability.dart';
@@ -24,6 +27,7 @@ abstract class AccountGateway {
   });
   Future<List<ServiceOffer>> loadServices();
   Future<List<CangurProfile>> loadCanguros();
+  Future<List<AppUser>> loadFathers();
   Future<void> ensureTeamCanguros();
   Future<List<Booking>> loadReservas({required String userId, required UserRole role});
   Future<void> saveCangurProfile({
@@ -44,6 +48,7 @@ abstract class AccountGateway {
     String puntFort = '',
     String? photoUrl,
     List<String> fotos = const [],
+    Map<String, BioCopy> bios = const {},
   });
   Future<void> saveAvailability({required String uid, required List<AvailabilityException> days});
   Future<void> saveCangurIntro({
@@ -75,9 +80,18 @@ abstract class AccountGateway {
     required double duracionHoras,
     required String notas,
     String estado = 'pendiente',
+    List<String> candidatas = const [],
   });
+  Future<List<Booking>> loadOpenUrgent(String userId);
+  Future<bool> acceptUrgentReserva({required String id, required String canguroId, required String canguroNombre});
+  Future<void> declineUrgentReserva({required String id, required String canguroId});
   Future<void> updateReservaEstado({required String id, required String estado});
+  Future<void> markReservaPagada({required String id});
+  Future<List<Booking>> loadBookingsForCanguros(List<String> canguroIds);
   Future<Map<String, ChatPreview>> loadChatPreviews({required String userId, required UserRole role});
+  Stream<Map<String, ChatPreview>> watchChatPreviews({required String userId, required UserRole role});
+  Future<void> markChatSeen({required String chatId, required String userId});
+  Future<void> savePushToken(String token);
   Future<String> ensureChat({
     required String reservaId,
     required String padreId,
@@ -85,15 +99,24 @@ abstract class AccountGateway {
     required String userId,
   });
   Stream<List<ChatMessage>> watchMessages(String chatId);
-  Future<void> sendChatMessage({
+  Future<String> sendChatMessage({
     required String chatId,
     required String remitenteId,
     required String texto,
     required String imageUrl,
+    Uint8List? fileBytes,
+    String contentType = '',
+    String fileName = '',
   });
   Future<List<Review>> loadReviews({required String userId, bool forCarer = false});
   Future<void> saveReview(Review review);
+  Future<List<String>> loadAdminIds();
+  Future<void> saveNotices(List<AppNotice> notices);
+  Stream<List<AppNotice>> watchNotices(String userId);
+  Future<void> markNoticeRead(String id);
+  Future<void> closeNotices({required String reservaId, required String tipo});
   Future<void> signOut();
+  Future<AppUser?> loadUser(String uid);
 }
 
 class FirebaseAccountGateway implements AccountGateway {
@@ -201,11 +224,12 @@ class FirebaseAccountGateway implements AccountGateway {
     required double duracionHoras,
     required String notas,
     String estado = 'pendiente',
+    List<String> candidatas = const [],
   }) async {
     try {
       final ref = FirebaseFirestore.instance.collection('reservas').doc();
       final day = DateTime(fecha.year, fecha.month, fecha.day);
-      await ref.set({
+      final data = <String, Object?>{
         'id': ref.id,
         'padreId': padreId,
         'padreNombre': padreNombre,
@@ -226,8 +250,55 @@ class FirebaseAccountGateway implements AccountGateway {
         'totalPagado': total,
         'notas': notas,
         'created_time': FieldValue.serverTimestamp(),
-      });
+      };
+      if (candidatas.isNotEmpty) data['candidatas'] = candidatas;
+      await ref.set(data);
       return ref.id;
+    } on FirebaseException catch (error) {
+      throw AccountFailure(error.code == 'permission-denied' ? 'rulesDenied' : 'networkError');
+    }
+  }
+
+  @override
+  Future<List<Booking>> loadOpenUrgent(String userId) async {
+    if (userId.isEmpty) return const [];
+    try {
+      final snap = await FirebaseFirestore.instance.collection('reservas').where('candidatas', arrayContains: userId).get();
+      return [
+        for (final doc in snap.docs)
+          if (_openUrgent(doc.data(), userId)) _bookingFromFirestore(doc.id, doc.data()),
+      ];
+    } on FirebaseException catch (error) {
+      throw AccountFailure(error.code == 'permission-denied' ? 'rulesDenied' : 'networkError');
+    }
+  }
+
+  @override
+  Future<bool> acceptUrgentReserva({required String id, required String canguroId, required String canguroNombre}) async {
+    try {
+      final ref = FirebaseFirestore.instance.collection('reservas').doc(id);
+      return await FirebaseFirestore.instance.runTransaction((tx) async {
+        final snap = await tx.get(ref);
+        final data = snap.data();
+        if (!snap.exists || data == null || !_openUrgent(data, canguroId)) return false;
+        tx.update(ref, {
+          'estado': 'confirmada',
+          'canguroId': canguroId,
+          'canguroNombre': canguroNombre,
+        });
+        return true;
+      });
+    } on FirebaseException catch (error) {
+      throw AccountFailure(error.code == 'permission-denied' ? 'rulesDenied' : 'networkError');
+    }
+  }
+
+  @override
+  Future<void> declineUrgentReserva({required String id, required String canguroId}) async {
+    try {
+      await FirebaseFirestore.instance.collection('reservas').doc(id).update({
+        'candidatas': FieldValue.arrayRemove([canguroId]),
+      });
     } on FirebaseException catch (error) {
       throw AccountFailure(error.code == 'permission-denied' ? 'rulesDenied' : 'networkError');
     }
@@ -237,6 +308,36 @@ class FirebaseAccountGateway implements AccountGateway {
   Future<void> updateReservaEstado({required String id, required String estado}) async {
     try {
       await FirebaseFirestore.instance.collection('reservas').doc(id).set({'estado': estado}, SetOptions(merge: true));
+    } on FirebaseException catch (error) {
+      throw AccountFailure(error.code == 'permission-denied' ? 'rulesDenied' : 'networkError');
+    }
+  }
+
+  @override
+  Future<void> markReservaPagada({required String id}) async {
+    try {
+      await FirebaseFirestore.instance.collection('reservas').doc(id).set({
+        'estadoPago': 'pagada',
+        'estado': 'confirmada',
+        'updated_time': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    } on FirebaseException catch (error) {
+      throw AccountFailure(error.code == 'permission-denied' ? 'rulesDenied' : 'networkError');
+    }
+  }
+
+  @override
+  Future<List<Booking>> loadBookingsForCanguros(List<String> canguroIds) async {
+    final ids = canguroIds.where((id) => id.isNotEmpty).toSet().toList();
+    if (ids.isEmpty) return [];
+    try {
+      final bookings = <Booking>[];
+      for (var start = 0; start < ids.length; start += 10) {
+        final end = start + 10 < ids.length ? start + 10 : ids.length;
+        final snap = await FirebaseFirestore.instance.collection('reservas').where('canguroId', whereIn: ids.sublist(start, end)).get();
+        bookings.addAll(snap.docs.map((doc) => _bookingFromFirestore(doc.id, doc.data())));
+      }
+      return bookings;
     } on FirebaseException catch (error) {
       throw AccountFailure(error.code == 'permission-denied' ? 'rulesDenied' : 'networkError');
     }
@@ -270,21 +371,44 @@ class FirebaseAccountGateway implements AccountGateway {
         UserRole.admin => collection,
       };
       final snap = await query.get();
-      final previews = <String, ChatPreview>{};
-      for (final doc in snap.docs) {
-        final data = doc.data();
-        if (data['activo'] == false) continue;
-        final reserva = data['reservaId'];
-        final reservaId = reserva is String && reserva.isNotEmpty ? reserva : doc.id;
-        final last = data['ultimoMensaje'];
-        previews[reservaId] = ChatPreview(
-          reservaId: reservaId,
-          chatId: doc.id,
-          ultimoMensaje: last is String ? last : '',
-          ultimoMensajeFecha: _optionalDate(data['ultimoMensajeFecha']),
-        );
-      }
-      return previews;
+      return _previewsFromDocs(snap.docs);
+    } on FirebaseException catch (error) {
+      throw AccountFailure(error.code == 'permission-denied' ? 'rulesDenied' : 'networkError');
+    }
+  }
+
+  @override
+  Stream<Map<String, ChatPreview>> watchChatPreviews({required String userId, required UserRole role}) {
+    final collection = FirebaseFirestore.instance.collection('chats');
+    final Query<Map<String, dynamic>> query = switch (role) {
+      UserRole.father => collection.where('padreId', isEqualTo: userId),
+      UserRole.cangur => collection.where('canguroId', isEqualTo: userId),
+      UserRole.admin => collection,
+    };
+    return query.snapshots().map((snap) => _previewsFromDocs(snap.docs));
+  }
+
+  @override
+  Future<void> markChatSeen({required String chatId, required String userId}) async {
+    if (chatId.isEmpty || userId.isEmpty) return;
+    try {
+      await FirebaseFirestore.instance.collection('chats').doc(chatId).set({
+        'ultimoMensajeVistoPor': FieldValue.arrayUnion([userId]),
+      }, SetOptions(merge: true));
+    } on FirebaseException catch (error) {
+      throw AccountFailure(error.code == 'permission-denied' ? 'rulesDenied' : 'networkError');
+    }
+  }
+
+  @override
+  Future<void> savePushToken(String token) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null || token.isEmpty) return;
+    try {
+      await FirebaseFirestore.instance.collection('users').doc(uid).set({
+        'fcmToken': token,
+        'fcmTokens': FieldValue.arrayUnion([token]),
+      }, SetOptions(merge: true));
     } on FirebaseException catch (error) {
       throw AccountFailure(error.code == 'permission-denied' ? 'rulesDenied' : 'networkError');
     }
@@ -298,25 +422,16 @@ class FirebaseAccountGateway implements AccountGateway {
     required String userId,
   }) async {
     try {
-      final collection = FirebaseFirestore.instance.collection('chats');
-      final existing = await collection.where('reservaId', isEqualTo: reservaId).limit(1).get();
-      final ref = existing.docs.isEmpty ? collection.doc(reservaId) : existing.docs.first.reference;
-      final creating = existing.docs.isEmpty;
-      final payload = <String, Object?>{
+      final ref = FirebaseFirestore.instance.collection('chats').doc(reservaId);
+      final members = [padreId, canguroId, userId].where((id) => id.isNotEmpty).toSet().toList();
+      await ref.set({
         'activo': true,
         'canguroId': canguroId,
         'padreId': padreId,
-        'participantes': [padreId, canguroId],
         'reservaId': reservaId,
+        'participantes': members,
         'ultimoMensajeVistoPor': FieldValue.arrayUnion([userId]),
-      };
-      if (creating) {
-        payload['fechaCreacion'] = FieldValue.serverTimestamp();
-        payload['ultimoMensaje'] = '';
-        payload['ultimoMensajeFecha'] = FieldValue.serverTimestamp();
-        payload['ultimoMensajeVistoPor'] = [userId];
-      }
-      await ref.set(payload, SetOptions(merge: true));
+      }, SetOptions(merge: true));
       return ref.id;
     } on FirebaseException catch (error) {
       throw AccountFailure(error.code == 'permission-denied' ? 'rulesDenied' : 'networkError');
@@ -335,32 +450,48 @@ class FirebaseAccountGateway implements AccountGateway {
   }
 
   @override
-  Future<void> sendChatMessage({
+  Future<String> sendChatMessage({
     required String chatId,
     required String remitenteId,
     required String texto,
     required String imageUrl,
+    Uint8List? fileBytes,
+    String contentType = '',
+    String fileName = '',
   }) async {
     try {
       final chat = FirebaseFirestore.instance.collection('chats').doc(chatId);
       final message = chat.collection('mensajes').doc();
-      final photo = imageUrl.trim();
+      var photo = imageUrl.trim();
       final text = texto.trim();
+      var tipo = photo.isNotEmpty ? 'image' : 'text';
+      final bytes = fileBytes;
+      if (bytes != null && bytes.isNotEmpty) {
+        final pdf = contentType == 'application/pdf' || fileName.toLowerCase().endsWith('.pdf');
+        final ext = pdf ? 'pdf' : 'jpg';
+        final storedType = pdf ? 'application/pdf' : 'image/jpeg';
+        final ref = FirebaseStorage.instance.ref().child('chats').child(chatId).child('${message.id}.$ext');
+        await ref.putData(bytes, SettableMetadata(contentType: storedType));
+        photo = await ref.getDownloadURL();
+        tipo = pdf ? 'file' : 'image';
+      }
       await message.set({
         'fechaCreacion': FieldValue.serverTimestamp(),
         'imageUrl': photo,
         'remitenteId': remitenteId,
         'texto': text,
-        'tipo': photo.isNotEmpty ? 'image' : 'text',
+        'tipo': tipo,
         'vistoPor': [remitenteId],
       });
       await chat.set({
-        'ultimoMensaje': text.isNotEmpty ? text : '📷',
+        'ultimoMensaje': text.isNotEmpty ? text : (tipo == 'file' ? fileName : '📷'),
         'ultimoMensajeFecha': FieldValue.serverTimestamp(),
         'ultimoMensajeVistoPor': [remitenteId],
       }, SetOptions(merge: true));
+      return photo;
     } on FirebaseException catch (error) {
-      throw AccountFailure(error.code == 'permission-denied' ? 'rulesDenied' : 'networkError');
+      final denied = error.code == 'permission-denied' || error.code == 'unauthorized';
+      throw AccountFailure(denied ? 'rulesDenied' : 'networkError');
     }
   }
 
@@ -423,24 +554,57 @@ class FirebaseAccountGateway implements AccountGateway {
         byUser.putIfAbsent(parsed.$1, () => []).add(parsed.$2);
       }
 
-      final ids = <String>[];
-      for (final doc in profiles.docs) {
-        if (_profileClosed(doc.data())) continue;
-        ids.add(_profileUserId(doc.id, doc.data()));
-      }
-      final users = await _usersById(firestore, ids);
+      final usersSnap = await firestore.collection('users').get();
+      final users = <String, Map<String, dynamic>>{
+        for (final doc in usersSnap.docs) doc.id: doc.data(),
+      };
 
       final carers = <CangurProfile>[];
+      final seen = <String>{};
       for (final doc in profiles.docs) {
         final data = doc.data();
-        if (_profileClosed(data)) continue;
-        final uid = _profileUserId(doc.id, data);
-        final user = users[uid];
-        final role = user?['role'];
-        if (role is String && role != 'cangur' && role != 'canguro') continue;
-        carers.add(_cangurFromFirestore(uid, data, user, byUser[uid] ?? const []));
+        final linked = _linkedCarer(doc.id, data, users);
+        seen.add(doc.id);
+        seen.add(linked.uid);
+        carers.add(_cangurFromFirestore(linked.uid, data, linked.user, byUser[linked.uid] ?? const []));
       }
+      for (final entry in users.entries) {
+        if (seen.contains(entry.key) || !_isCarerRole(entry.value['role'])) continue;
+        final data = <String, dynamic>{};
+        if (entry.value['activo'] == false || entry.value['active'] == false) data['activo'] = false;
+        carers.add(_cangurFromFirestore(entry.key, data, entry.value, byUser[entry.key] ?? const []));
+      }
+      carers.sort((a, b) => a.nombre.toLowerCase().compareTo(b.nombre.toLowerCase()));
       return carers;
+    } on FirebaseException catch (error) {
+      throw AccountFailure(error.code == 'permission-denied' ? 'rulesDenied' : 'networkError');
+    }
+  }
+
+  @override
+  Future<List<AppUser>> loadFathers() async {
+    try {
+      final firestore = FirebaseFirestore.instance;
+      final usersSnap = await firestore.collection('users').get();
+      final profiles = await firestore.collection('perfiles_padre').get();
+      final extraByUser = <String, Map<String, dynamic>>{};
+      for (final doc in profiles.docs) {
+        final data = doc.data();
+        final stored = data['userId'];
+        final id = stored is String && stored.trim().isNotEmpty ? stored.trim() : doc.id;
+        extraByUser[id] = data;
+      }
+      final fathers = <AppUser>[];
+      for (final doc in usersSnap.docs) {
+        final data = doc.data();
+        if (!_isFatherRole(data['role'])) continue;
+        final email = data['email'];
+        final account = appUserFromFirestore(doc.id, data, email is String ? email : '');
+        _mergeFatherProfile(account, data);
+        _mergeFatherProfile(account, extraByUser[doc.id]);
+        fathers.add(account);
+      }
+      return fathers;
     } on FirebaseException catch (error) {
       throw AccountFailure(error.code == 'permission-denied' ? 'rulesDenied' : 'networkError');
     }
@@ -465,6 +629,7 @@ class FirebaseAccountGateway implements AccountGateway {
     String puntFort = '',
     String? photoUrl,
     List<String> fotos = const [],
+    Map<String, BioCopy> bios = const {},
   }) async {
     try {
       final firestore = FirebaseFirestore.instance;
@@ -487,6 +652,10 @@ class FirebaseAccountGateway implements AccountGateway {
         'puntFort': puntFort,
         'galeria': fotos,
         'descripcionPersonal': descripcion,
+        'bio': {
+          for (final entry in bios.entries)
+            if (!entry.value.isEmpty) entry.key: entry.value.toMap(),
+        },
         'experienciaAnos': years,
         'servicios': servicios,
         'habilidades': habilidades,
@@ -593,7 +762,98 @@ class FirebaseAccountGateway implements AccountGateway {
   Future<void> ensureTeamCanguros() => _ensureTeamCanguros();
 
   @override
+  Future<List<String>> loadAdminIds() async {
+    try {
+      final ids = <String>{};
+      for (final field in ['role', 'rol']) {
+        for (final value in ['admin', 'administrador']) {
+          final snap = await FirebaseFirestore.instance.collection('users').where(field, isEqualTo: value).get();
+          ids.addAll(snap.docs.map((doc) => doc.id));
+        }
+      }
+      return ids.toList();
+    } on FirebaseException catch (error) {
+      throw AccountFailure(error.code == 'permission-denied' ? 'rulesDenied' : 'networkError');
+    }
+  }
+
+  @override
+  Future<void> saveNotices(List<AppNotice> notices) async {
+    if (notices.isEmpty) return;
+    try {
+      final batch = FirebaseFirestore.instance.batch();
+      for (final notice in notices) {
+        batch.set(FirebaseFirestore.instance.collection('notificaciones').doc(notice.id), {
+          'userId': notice.userId,
+          'tipo': notice.tipo,
+          'titulo': notice.titulo,
+          'cuerpo': notice.cuerpo,
+          'createdAt': Timestamp.fromDate(notice.createdAt),
+          'leida': false,
+          'cerrada': false,
+          'reservaId': notice.reservaId,
+          'chatId': notice.chatId,
+          'datos': notice.datos,
+        });
+      }
+      await batch.commit();
+    } on FirebaseException catch (error) {
+      throw AccountFailure(error.code == 'permission-denied' ? 'rulesDenied' : 'networkError');
+    }
+  }
+
+  @override
+  Stream<List<AppNotice>> watchNotices(String userId) {
+    return FirebaseFirestore.instance.collection('notificaciones').where('userId', isEqualTo: userId).snapshots().map((snap) {
+      final items = [for (final doc in snap.docs) _noticeFromDoc(doc)];
+      items.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return items;
+    });
+  }
+
+  @override
+  Future<void> markNoticeRead(String id) async {
+    try {
+      await FirebaseFirestore.instance.collection('notificaciones').doc(id).update({'leida': true});
+    } on FirebaseException catch (error) {
+      throw AccountFailure(error.code == 'permission-denied' ? 'rulesDenied' : 'networkError');
+    }
+  }
+
+  @override
+  Future<void> closeNotices({required String reservaId, required String tipo}) async {
+    try {
+      final snap = await FirebaseFirestore.instance.collection('notificaciones').where('reservaId', isEqualTo: reservaId).get();
+      final batch = FirebaseFirestore.instance.batch();
+      var count = 0;
+      for (final doc in snap.docs) {
+        final data = doc.data();
+        if (data['tipo'] != tipo || data['cerrada'] == true) continue;
+        batch.update(doc.reference, {'cerrada': true});
+        count++;
+      }
+      if (count > 0) await batch.commit();
+    } on FirebaseException catch (error) {
+      throw AccountFailure(error.code == 'permission-denied' ? 'rulesDenied' : 'networkError');
+    }
+  }
+
+  @override
   Future<void> signOut() => FirebaseAuth.instance.signOut();
+
+  @override
+  Future<AppUser?> loadUser(String uid) async {
+    if (uid.isEmpty) return null;
+    try {
+      final snap = await FirebaseFirestore.instance.collection('users').doc(uid).get();
+      final data = snap.data();
+      if (!snap.exists || data == null) return null;
+      final email = data['email'];
+      return appUserFromFirestore(uid, data, email is String ? email : '');
+    } on FirebaseException {
+      return null;
+    }
+  }
 }
 
 Future<void> _commit(FirebaseFirestore firestore, int count, void Function(WriteBatch batch, int index) write) async {
@@ -633,7 +893,81 @@ Future<Map<String, Map<String, dynamic>>> _usersById(FirebaseFirestore firestore
   return out;
 }
 
-bool _profileClosed(Map<String, dynamic> data) => data['active'] == false || data['activo'] == false;
+({String uid, Map<String, dynamic>? user}) _linkedCarer(String docId, Map<String, dynamic> data, Map<String, Map<String, dynamic>> users) {
+  final exact = users[docId];
+  if (exact != null) return (uid: docId, user: exact);
+  final folded = docId.toLowerCase();
+  String? foldedId;
+  Map<String, dynamic>? foldedUser;
+  for (final entry in users.entries) {
+    if (entry.key.toLowerCase() != folded) continue;
+    if (foldedId != null) {
+      foldedId = null;
+      foldedUser = null;
+      break;
+    }
+    foldedId = entry.key;
+    foldedUser = entry.value;
+  }
+  if (foldedId != null && foldedUser != null) return (uid: foldedId, user: foldedUser);
+  final stored = data['userId'];
+  if (stored is String && stored.trim().isNotEmpty) {
+    final id = stored.trim();
+    final linked = users[id];
+    if (linked != null && id == docId) return (uid: id, user: linked);
+    if (linked != null && !_isAdminRole(linked['role'])) return (uid: id, user: linked);
+  }
+  return (uid: docId, user: null);
+}
+
+bool _isAdminRole(Object? value) {
+  switch (value?.toString().toLowerCase()) {
+    case 'admin':
+    case 'administrador':
+    case '0':
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool _isCarerRole(Object? value) {
+  switch (value?.toString().toLowerCase()) {
+    case 'cangur':
+    case 'canguro':
+    case '1':
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool _isFatherRole(Object? value) {
+  switch (value?.toString().toLowerCase()) {
+    case 'father':
+    case 'padre':
+    case 'familia':
+    case 'family':
+    case '2':
+      return true;
+    default:
+      return false;
+  }
+}
+
+void _mergeFatherProfile(AppUser account, Map<String, dynamic>? extra) {
+  if (extra == null) return;
+  final nested = extra['perfil'];
+  if (nested is Map) {
+    for (final entry in nested.entries) {
+      account.perfil.putIfAbsent(entry.key, () => entry.value);
+    }
+  }
+  for (final key in ['apellidoFamilia', 'nombreCompleto', 'parentiu', 'parroquia', 'infants', 'animales', 'animalesDetalle', 'consentimentImatge']) {
+    final value = extra[key];
+    if (value != null) account.perfil.putIfAbsent(key, () => value);
+  }
+}
 
 String _profileUserId(String docId, Map<String, dynamic> data) {
   final stored = data['userId'];
@@ -686,6 +1020,14 @@ Map<String, DayAvailability> _weekFrom(Object? raw) {
   return (uid, AvailabilityException(fecha: iso, disponible: data['disponible'] == true, franjas: _bands(data['franjas'])));
 }
 
+Map<String, BioCopy> _bioMap(Object? value) {
+  if (value is! Map) return {};
+  return {
+    for (final entry in value.entries)
+      if (entry.key is String && entry.value != null) entry.key as String: BioCopy.from(entry.value),
+  };
+}
+
 CangurProfile _cangurFromFirestore(
   String uid,
   Map<String, dynamic> data,
@@ -693,6 +1035,7 @@ CangurProfile _cangurFromFirestore(
   List<AvailabilityException> exceptions,
 ) {
   final display = user?['display_name'] ?? user?['nombre'];
+  final description = data['descripcionPersonal'];
   final email = user?['email'];
   final photo = user?['photo_url'] ?? user?['photoUrl'];
   final languages = _stringList(data['idiomas']);
@@ -701,7 +1044,9 @@ CangurProfile _cangurFromFirestore(
   final rate = data['tarifaPorHora'];
   return CangurProfile(
     userId: uid,
-    nombre: display is String && display.trim().isNotEmpty ? display.trim() : 'Cangur',
+    nombre: display is String && display.trim().isNotEmpty
+        ? display.trim()
+        : (description is String && description.trim().isNotEmpty ? description.trim() : 'Cangur'),
     email: email is String ? email.trim() : '',
     descripcionPersonal: data['descripcionPersonal'] is String ? data['descripcionPersonal'] as String : '',
     tarifaPorHora: rate is num ? rate.toDouble() : double.tryParse('$rate') ?? 0,
@@ -721,6 +1066,7 @@ CangurProfile _cangurFromFirestore(
     trayectoria: data['trayectoria'] is String ? data['trayectoria'] as String : '',
     agrada: data['agrada'] is String ? data['agrada'] as String : '',
     puntFort: data['puntFort'] is String ? data['puntFort'] as String : '',
+    bios: _bioMap(data['bio']),
     fotos: _stringList(data['galeria'] ?? data['fotos']),
     exceptions: exceptions,
   );
@@ -730,6 +1076,18 @@ int _colorOf(Object? raw) {
   if (raw is int) return raw;
   if (raw is num) return raw.toInt();
   return 0xFF8CA598;
+}
+
+bool _openUrgent(Map<String, dynamic> data, String userId) {
+  final tipo = data['tipoServicio'];
+  final estado = data['estado'];
+  final carer = data['canguroId'];
+  final offered = data['candidatas'];
+  return tipo == 'emergencia' &&
+      estado == 'pendiente' &&
+      (carer == null || carer == '') &&
+      offered is List &&
+      offered.contains(userId);
 }
 
 Booking _bookingFromFirestore(String docId, Map<String, dynamic> data) {
@@ -755,6 +1113,7 @@ Booking _bookingFromFirestore(String docId, Map<String, dynamic> data) {
     estadoPago: data['estadoPago'] is String ? data['estadoPago'] as String : 'pendiente',
     notas: data['notas'] is String ? data['notas'] as String : '',
     total: total is num ? total.toDouble() : double.tryParse('$total'),
+    candidatas: _stringList(data['candidatas']),
   );
 }
 
@@ -768,6 +1127,32 @@ DateTime _dateFrom(Object? raw) {
 DateTime? _optionalDate(Object? raw) {
   if (raw == null) return null;
   return _dateFrom(raw);
+}
+
+Map<String, ChatPreview> _previewsFromDocs(List<QueryDocumentSnapshot<Map<String, dynamic>>> docs) {
+  final previews = <String, ChatPreview>{};
+  for (final doc in docs) {
+    final data = doc.data();
+    if (data['activo'] == false) continue;
+    final reserva = data['reservaId'];
+    final reservaId = reserva is String && reserva.isNotEmpty ? reserva : doc.id;
+    final last = data['ultimoMensaje'];
+    final seen = <String>[];
+    final rawSeen = data['ultimoMensajeVistoPor'];
+    if (rawSeen is List) {
+      for (final item in rawSeen) {
+        if (item is String && item.isNotEmpty) seen.add(item);
+      }
+    }
+    previews[reservaId] = ChatPreview(
+      reservaId: reservaId,
+      chatId: doc.id,
+      ultimoMensaje: last is String ? last : '',
+      ultimoMensajeFecha: _optionalDate(data['ultimoMensajeFecha']),
+      vistoPor: seen,
+    );
+  }
+  return previews;
 }
 
 Review _reviewFromFirestore(String docId, Map<String, dynamic> data) {
@@ -836,8 +1221,14 @@ Future<void> _ensureTeamCanguros() async {
       }
       try {
         if (match != null) {
-          final qui = match.data()['qui'];
-          if (qui is String && qui.trim().isNotEmpty) continue;
+          final data = match.data();
+          final qui = data['qui'];
+          if (qui is String && qui.trim().isNotEmpty) {
+            if (!_hasTranslatedBio(data['bio'])) {
+              await firestore.collection('perfiles_canguro').doc(match.id).set({'bio': _bioPayload(story)}, SetOptions(merge: true));
+            }
+            continue;
+          }
           await firestore.collection('perfiles_canguro').doc(match.id).set(_teamBio(story), SetOptions(merge: true));
           continue;
         }
@@ -880,6 +1271,24 @@ Future<void> _ensureTeamCanguros() async {
   }
 }
 
+bool _hasTranslatedBio(Object? bio) {
+  if (bio is! Map) return false;
+  final spanish = bio['es'];
+  if (spanish is String) return spanish.trim().isNotEmpty;
+  if (spanish is Map) {
+    final qui = spanish['qui'] ?? spanish['bio'];
+    return qui is String && qui.trim().isNotEmpty;
+  }
+  return false;
+}
+
+Map<String, Object?> _bioPayload(TeamStory story) {
+  return {
+    for (final code in const ['ca', 'es', 'en', 'fr'])
+      if (story.hasLanguage(code)) code: story.text(code).toMap(),
+  };
+}
+
 Map<String, Object?> _teamBio(TeamStory story) {
   return {
     'slug': story.slug,
@@ -891,6 +1300,7 @@ Map<String, Object?> _teamBio(TeamStory story) {
     'agrada': story.agrada,
     'puntFort': story.puntFort,
     'idiomas': story.idiomas,
+    'bio': _bioPayload(story),
   };
 }
 
@@ -932,6 +1342,8 @@ AppUser appUserFromFirestore(String uid, Map<String, dynamic> data, String email
     role: roleFromValue(data['role']),
     telefono: data['telefono'] is String ? data['telefono'] as String : '',
     direccion: data['direccion'] is String ? data['direccion'] as String : '',
+    contactoEmergenciaNombre: _contactName(data),
+    contactoEmergenciaTelefono: _contactPhone(data),
     perfilCompleto: data['perfilCompleto'] == true,
     perfil: data['perfil'] is Map ? Map<String, dynamic>.from(data['perfil'] as Map) : null,
   );
@@ -954,6 +1366,47 @@ Map<String, Object?> _withoutNulls(Map<String, Object?> source) {
     }
   }
   return cleaned;
+}
+
+String _contactName(Map<String, dynamic> data) {
+  final direct = data['contactoEmergenciaNombre'];
+  if (direct is String && direct.trim().isNotEmpty) return direct.trim();
+  final contact = data['contactoEmergencia'];
+  if (contact is Map && contact['nombre'] is String) return (contact['nombre'] as String).trim();
+  return '';
+}
+
+String _contactPhone(Map<String, dynamic> data) {
+  final direct = data['contactoEmergenciaTelefono'];
+  if (direct is String && direct.trim().isNotEmpty) return direct.trim();
+  final contact = data['contactoEmergencia'];
+  if (contact is Map && contact['telefono'] is String) return (contact['telefono'] as String).trim();
+  return '';
+}
+
+AppNotice _noticeFromDoc(QueryDocumentSnapshot<Map<String, dynamic>> doc) {
+  final data = doc.data();
+  final created = data['createdAt'];
+  final raw = data['datos'];
+  final datos = <String, String>{};
+  if (raw is Map) {
+    for (final entry in raw.entries) {
+      datos['${entry.key}'] = '${entry.value}';
+    }
+  }
+  return AppNotice(
+    id: doc.id,
+    userId: data['userId'] is String ? data['userId'] as String : '',
+    tipo: data['tipo'] is String ? data['tipo'] as String : '',
+    titulo: data['titulo'] is String ? data['titulo'] as String : '',
+    cuerpo: data['cuerpo'] is String ? data['cuerpo'] as String : '',
+    createdAt: created is Timestamp ? created.toDate() : DateTime.now(),
+    leida: data['leida'] == true,
+    cerrada: data['cerrada'] == true,
+    reservaId: data['reservaId'] is String ? data['reservaId'] as String : '',
+    chatId: data['chatId'] is String ? data['chatId'] as String : '',
+    datos: datos,
+  );
 }
 
 String _localPart(String email) {

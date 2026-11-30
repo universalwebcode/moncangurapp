@@ -145,6 +145,52 @@ ServiceOffer serviceFromMap(String id, Map<String, dynamic> data) {
   );
 }
 
+class BioCopy {
+  const BioCopy({
+    this.rol = '',
+    this.qui = '',
+    this.trayectoria = '',
+    this.agrada = '',
+    this.puntFort = '',
+  });
+
+  final String rol;
+  final String qui;
+  final String trayectoria;
+  final String agrada;
+  final String puntFort;
+
+  bool get isEmpty => rol.trim().isEmpty && qui.trim().isEmpty && trayectoria.trim().isEmpty && agrada.trim().isEmpty && puntFort.trim().isEmpty;
+
+  Map<String, String> toMap() {
+    return {
+      if (rol.trim().isNotEmpty) 'rol': rol.trim(),
+      if (qui.trim().isNotEmpty) 'qui': qui.trim(),
+      if (trayectoria.trim().isNotEmpty) 'trayectoria': trayectoria.trim(),
+      if (agrada.trim().isNotEmpty) 'agrada': agrada.trim(),
+      if (puntFort.trim().isNotEmpty) 'puntFort': puntFort.trim(),
+    };
+  }
+
+  static BioCopy from(Object? value) {
+    if (value is String) return BioCopy(qui: value);
+    if (value is! Map) return const BioCopy();
+    String text(Object key) {
+      final item = value[key];
+      return item is String ? item : '';
+    }
+
+    final qui = text('qui');
+    return BioCopy(
+      rol: text('rol'),
+      qui: qui.isNotEmpty ? qui : text('bio'),
+      trayectoria: text('trayectoria'),
+      agrada: text('agrada'),
+      puntFort: text('puntFort'),
+    );
+  }
+}
+
 class CangurProfile {
   CangurProfile({
     required this.userId,
@@ -167,10 +213,12 @@ class CangurProfile {
     this.trayectoria = '',
     this.agrada = '',
     this.puntFort = '',
+    Map<String, BioCopy>? bios,
     List<String>? habilidades,
     List<String>? fotos,
     List<AvailabilityException>? exceptions,
-  }) : habilidades = habilidades ?? [],
+  }) : bios = bios ?? {},
+       habilidades = habilidades ?? [],
        fotos = fotos ?? [],
        exceptions = exceptions ?? [];
 
@@ -194,6 +242,7 @@ class CangurProfile {
   final String trayectoria;
   final String agrada;
   final String puntFort;
+  final Map<String, BioCopy> bios;
   List<String> habilidades;
   List<String> fotos;
   List<AvailabilityException> exceptions;
@@ -216,7 +265,8 @@ class Booking {
     this.estadoPago = 'pendiente',
     this.notas = '',
     this.total,
-  });
+    List<String>? candidatas,
+  }) : candidatas = candidatas ?? const [];
 
   final String id;
   final String padreId;
@@ -233,6 +283,7 @@ class Booking {
   String estadoPago;
   String notas;
   double? total;
+  List<String> candidatas;
 }
 
 class ChatPreview {
@@ -241,12 +292,18 @@ class ChatPreview {
     required this.chatId,
     this.ultimoMensaje = '',
     this.ultimoMensajeFecha,
-  });
+    List<String>? vistoPor,
+  }) : vistoPor = vistoPor ?? const [];
 
   final String reservaId;
   final String chatId;
   final String ultimoMensaje;
   DateTime? ultimoMensajeFecha;
+  final List<String> vistoPor;
+
+  bool pendingFor(String userId) {
+    return ultimoMensaje.trim().isNotEmpty && userId.isNotEmpty && !vistoPor.contains(userId);
+  }
 }
 
 class ChatMessage {
@@ -316,4 +373,32 @@ class QuoteRequest {
   final String tipo;
   final String resumen;
   final DateTime createdAt;
+}
+
+class AppNotice {
+  AppNotice({
+    required this.id,
+    required this.userId,
+    required this.tipo,
+    required this.titulo,
+    required this.cuerpo,
+    required this.createdAt,
+    this.leida = false,
+    this.cerrada = false,
+    this.reservaId = '',
+    this.chatId = '',
+    Map<String, String>? datos,
+  }) : datos = datos ?? const {};
+
+  final String id;
+  final String userId;
+  final String tipo;
+  final String titulo;
+  final String cuerpo;
+  final DateTime createdAt;
+  bool leida;
+  bool cerrada;
+  final String reservaId;
+  final String chatId;
+  final Map<String, String> datos;
 }

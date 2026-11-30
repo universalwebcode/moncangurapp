@@ -8,6 +8,8 @@ import '../l10n/cangur_copy.dart';
 import '../models/models.dart';
 import '../widgets/mc_widgets.dart';
 import 'booking_detail_screen.dart';
+import 'notifications_screen.dart';
+import 'cangur_family_screen.dart';
 
 const _shortDays = [
   ['Dl', 'Dt', 'Dc', 'Dj', 'Dv', 'Ds', 'Dg'],
@@ -74,6 +76,7 @@ class _CangurHomeTabState extends State<CangurHomeTab> {
         if (booking.estado == 'pendiente' || _resolved.containsKey(booking.id)) booking,
     ]..sort((a, b) => a.fecha.compareTo(b.fecha));
     final pendingCount = requests.where((booking) => booking.estado == 'pendiente' && !_resolved.containsKey(booking.id)).length;
+    final unreadChats = state.unreadChatCount();
     final next = _nextBooking(mine);
     final name = _firstName(state.user?.nombre ?? '');
     return Stack(
@@ -102,13 +105,26 @@ class _CangurHomeTabState extends State<CangurHomeTab> {
                         ],
                       ),
                     ),
+                    NoticeBell(background: colors.menta15, iconColor: colors.ink),
+                    const SizedBox(width: 8),
                     Material(
                       color: colors.menta15,
                       borderRadius: BorderRadius.circular(13),
                       child: InkWell(
                         onTap: widget.onOpenMenu,
                         borderRadius: BorderRadius.circular(13),
-                        child: SizedBox(width: 44, height: 44, child: Icon(Icons.menu, color: colors.ink)),
+                        child: SizedBox(
+                          width: 44,
+                          height: 44,
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Center(child: Icon(Icons.menu, color: colors.ink)),
+                              if (unreadChats > 0)
+                                Positioned(right: 2, top: 2, child: UnreadCount(unreadChats, badgeKey: const Key('home-chat-badge'))),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   ],
@@ -213,13 +229,10 @@ class _CangurHomeTabState extends State<CangurHomeTab> {
                 ],
               ),
               const SizedBox(height: 9),
-              Row(
-                children: [
-                  Expanded(child: _fact(colors, cg(lang, 'children'), _kids(lang, booking.numeroNinos))),
-                  Expanded(child: _fact(colors, cg(lang, 'yourPay'), booking.total == null ? '—' : _euro(booking.total!), pay: true)),
-                ],
-              ),
+              _fact(colors, cg(lang, 'children'), _kids(lang, booking.numeroNinos)),
               const SizedBox(height: 14),
+              _familyLink(colors, lang, booking),
+              const SizedBox(height: 10),
               if (resolved == null)
                 Row(
                   children: [
@@ -401,13 +414,13 @@ class _CangurHomeTabState extends State<CangurHomeTab> {
     );
   }
 
-  Widget _fact(_HomeColors colors, String label, String value, {bool pay = false}) {
+  Widget _fact(_HomeColors colors, String label, String value) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(label.toUpperCase(), style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, fontSize: 11, letterSpacing: 0.3, color: colors.text2)),
         const SizedBox(height: 1),
-        Text(value, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, fontSize: 14, color: pay ? colors.mentaD : colors.ink)),
+        Text(value, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, fontSize: 14, color: colors.ink)),
       ],
     );
   }
@@ -424,6 +437,28 @@ class _CangurHomeTabState extends State<CangurHomeTab> {
           padding: const EdgeInsets.symmetric(vertical: 12),
           decoration: BoxDecoration(borderRadius: BorderRadius.circular(12), border: Border.all(color: border, width: 1.5)),
           child: Text(label, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 14.5, color: foreground)),
+        ),
+      ),
+    );
+  }
+
+  Widget _familyLink(_HomeColors colors, AppLang lang, Booking booking) {
+    return Material(
+      color: colors.menta15,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CangurFamilyScreen(booking: booking))),
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          child: Row(
+            children: [
+              Icon(Icons.family_restroom, size: 18, color: colors.mentaD),
+              const SizedBox(width: 8),
+              Expanded(child: Text(cg(lang, 'seeFamily'), style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 13.5, color: colors.ink))),
+              Icon(Icons.chevron_right, size: 18, color: colors.text2),
+            ],
+          ),
         ),
       ),
     );
@@ -484,13 +519,12 @@ List<String> _periods(DayAvailability? day) {
     final start = _minutes(band.inicio);
     final end = _minutes(band.fin);
     if (start == null || end == null) continue;
-    if (end <= start) {
+    if (end <= start || start >= 22 * 60 || start < 6 * 60) {
       night = true;
       continue;
     }
-    if (start < 14 * 60 && end > 8 * 60) morning = true;
-    if (start < 20 * 60 && end > 14 * 60) afternoon = true;
-    if (end > 20 * 60) night = true;
+    if (start < 14 * 60 && end > 6 * 60) morning = true;
+    if (start < 22 * 60 && end > 14 * 60) afternoon = true;
   }
   if (morning) marks.add('mati');
   if (afternoon) marks.add('tarda');
@@ -550,8 +584,6 @@ String _area(Booking booking) {
   final parts = address.split(',');
   return parts.last.trim();
 }
-
-String _euro(double value) => '${value.toStringAsFixed(2).replaceAll('.', ',')} €';
 
 String _firstName(String name) {
   final trimmed = name.trim();

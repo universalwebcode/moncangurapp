@@ -57,7 +57,7 @@ class _RequestScreenState extends State<RequestScreen> {
       buffer.writeln('${state.tr('period')}: ${_period.text.trim()}');
     }
     if (_notes.text.trim().isNotEmpty) buffer.writeln(_notes.text.trim());
-    final quote = state.submitQuote(tipo: widget.service.tipoServicio, resumen: buffer.toString());
+    final quote = await state.submitQuote(tipo: widget.service.tipoServicio, resumen: buffer.toString());
     if (quote == null) return;
     setState(() {
       _error = null;

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../domain/time_slots.dart';
 import '../l10n/fix_copy.dart';
 import '../models/models.dart';
 import '../widgets/mc_widgets.dart';
@@ -30,8 +31,8 @@ class _FixFormScreenState extends State<FixFormScreen> {
   DateTime? _endDate;
   bool _indefinite = false;
   final Set<String> _days = {};
-  int _startMin = 9 * 60;
-  int _endMin = 13 * 60;
+  String _start = '09:00';
+  String _end = '13:00';
   final Set<String> _support = {};
   int _children = 1;
   final Set<String> _needs = {};
@@ -72,7 +73,7 @@ class _FixFormScreenState extends State<FixFormScreen> {
         if (!_indefinite && _endDate != null && _endDate!.isBefore(_startDate!)) return false;
         return true;
       case 2:
-        return _days.isNotEmpty && _endMin > _startMin;
+        return _days.isNotEmpty && _mins(_end) - _mins(_start) >= 120;
       case 7:
         return _name.text.trim().isNotEmpty && _phone.text.trim().isNotEmpty && _email.text.trim().isNotEmpty;
       default:
@@ -97,8 +98,8 @@ class _FixFormScreenState extends State<FixFormScreen> {
     final ok = await AppScope.of(context).submitFixRequest(
       service: widget.service,
       startDate: start,
-      start: _clock(_startMin),
-      end: _clock(_endMin),
+      start: _start,
+      end: _end,
       children: _children,
       resumen: _summary(lang),
     );
@@ -114,7 +115,7 @@ class _FixFormScreenState extends State<FixFormScreen> {
       '${fx(lang, 'start')}: ${formatDate(_startDate!)}',
       if (_indefinite) fx(lang, 'indef') else if (_endDate != null) '${fx(lang, 'end')}: ${formatDate(_endDate!)}',
       '${fx(lang, 'days')}: ${_days.map((key) => fx(lang, key)).join(', ')}',
-      '${_clock(_startMin)} – ${_clock(_endMin)} · ${_duration()}',
+      '$_start – $_end · ${_duration()}',
       if (_support.isNotEmpty) _support.map((key) => fx(lang, key)).join(', '),
       fx(lang, _children == 1 ? 'infant' : 'infants', {'n': '$_children'}),
     ];
@@ -143,24 +144,15 @@ class _FixFormScreenState extends State<FixFormScreen> {
     });
   }
 
-  void _shift(bool start, int delta) {
-    setState(() {
-      if (start) {
-        _startMin = (_startMin + delta).clamp(0, 1439);
-      } else {
-        _endMin = (_endMin + delta).clamp(0, 1439);
-      }
-    });
-  }
-
-  String _clock(int minutes) {
-    final hour = minutes ~/ 60;
-    final minute = minutes % 60;
-    return '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
+  int _mins(String value) {
+    final parts = value.split(':');
+    final hour = int.tryParse(parts.first) ?? 0;
+    final minute = parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0;
+    return hour * 60 + minute;
   }
 
   String _duration() {
-    var span = _endMin - _startMin;
+    var span = _mins(_end) - _mins(_start);
     if (span < 0) span = 0;
     final hours = span ~/ 60;
     final minutes = span % 60;
@@ -364,74 +356,47 @@ class _FixFormScreenState extends State<FixFormScreen> {
         _label(colors, fx(lang, 'slot')),
         const SizedBox(height: 4),
         Text(
-          '${_clock(_startMin)} – ${_clock(_endMin)} · ${_duration()}',
+          '$_start – $_end · ${_duration()}',
           textAlign: TextAlign.center,
           style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 22, color: colors.mentaD),
         ),
         const SizedBox(height: 18),
         Row(
           children: [
-            Expanded(child: _timeColumn(colors, lang, fx(lang, 'startHour'), _startMin, true)),
+            Expanded(child: _timeMenu(colors, fx(lang, 'startHour'), _start, (value) => setState(() => _start = value))),
             const SizedBox(width: 14),
-            Expanded(child: _timeColumn(colors, lang, fx(lang, 'endHour'), _endMin, false)),
+            Expanded(child: _timeMenu(colors, fx(lang, 'endHour'), _end, (value) => setState(() => _end = value))),
           ],
         ),
       ],
     );
   }
 
-  Widget _timeColumn(_FixColors colors, AppLang lang, String caption, int minutes, bool start) {
+  Widget _timeMenu(_FixColors colors, String caption, String value, ValueChanged<String> onChanged) {
+    final selected = serviceSlots.contains(value) ? value : serviceSlots.first;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(caption, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, fontSize: 12.5, color: colors.text2)),
         const SizedBox(height: 7),
         Container(
-          padding: const EdgeInsets.all(10),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: BoxDecoration(color: colors.card, borderRadius: BorderRadius.circular(14), border: Border.all(color: colors.line, width: 1.5)),
-          child: Row(
-            children: [
-              Column(
-                children: [
-                  _stepButton(colors, '▲', () => _shift(start, 30)),
-                  const SizedBox(height: 5),
-                  _stepButton(colors, '▼', () => _shift(start, -30)),
-                ],
-              ),
-              Expanded(
-                child: Text(
-                  _clock(minutes),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 21, color: colors.ink),
-                ),
-              ),
-              Column(
-                children: [
-                  _stepButton(colors, "+1'", () => _shift(start, 1)),
-                  const SizedBox(height: 5),
-                  _stepButton(colors, "-1'", () => _shift(start, -1)),
-                ],
-              ),
-            ],
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              value: selected,
+              isExpanded: true,
+              borderRadius: BorderRadius.circular(14),
+              dropdownColor: colors.card,
+              style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 16, color: colors.ink),
+              items: [for (final slot in serviceSlots) DropdownMenuItem(value: slot, child: Text(slot))],
+              onChanged: (next) {
+                if (next != null) onChanged(next);
+              },
+            ),
           ),
         ),
       ],
-    );
-  }
-
-  Widget _stepButton(_FixColors colors, String label, VoidCallback onTap) {
-    return Material(
-      color: colors.menta15,
-      borderRadius: BorderRadius.circular(8),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: SizedBox(
-          width: 38,
-          height: 30,
-          child: Center(child: Text(label, style: const TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 13, color: Color(0xFF2C3A33)))),
-        ),
-      ),
     );
   }
 

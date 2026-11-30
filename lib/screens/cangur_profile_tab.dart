@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -13,9 +14,10 @@ import '../widgets/mc_widgets.dart';
 const _profileLanguages = ['Català', 'Castellà', 'Anglès', 'Francès', 'Portuguès', 'Alemany'];
 
 class CangurProfileTab extends StatefulWidget {
-  const CangurProfileTab({required this.onBack, super.key});
+  const CangurProfileTab({required this.onBack, this.userId, super.key});
 
   final VoidCallback onBack;
+  final String? userId;
 
   @override
   State<CangurProfileTab> createState() => _CangurProfileTabState();
@@ -31,6 +33,7 @@ class _CangurProfileTabState extends State<CangurProfileTab> {
   bool _applied = false;
   bool _saving = false;
   bool _toast = false;
+  Timer? _toastTimer;
   String? _photo;
   List<String> _languages = [];
   List<String> _photos = [];
@@ -40,9 +43,10 @@ class _CangurProfileTabState extends State<CangurProfileTab> {
     super.didChangeDependencies();
     if (_applied) return;
     final state = AppScope.of(context);
-    final account = state.user;
-    final profile = account == null ? null : state.profileFor(account.id);
-    _applied = profile != null || account != null;
+    final id = widget.userId ?? state.user?.id;
+    final account = id == null ? null : state.users.where((user) => user.id == id).firstOrNull;
+    final profile = id == null ? null : state.profileFor(id);
+    _applied = profile != null || account != null || id != null;
     _name.text = profile?.nombre ?? account?.nombre ?? '';
     _role.text = profile?.rol ?? '';
     _qui.text = _filled(profile?.qui, profile?.descripcionPersonal);
@@ -56,6 +60,7 @@ class _CangurProfileTabState extends State<CangurProfileTab> {
 
   @override
   void dispose() {
+    _toastTimer?.cancel();
     _name.dispose();
     _role.dispose();
     _qui.dispose();
@@ -80,17 +85,26 @@ class _CangurProfileTabState extends State<CangurProfileTab> {
 
   Future<void> _save() async {
     final state = AppScope.of(context);
-    final account = state.user;
-    if (account == null || _saving) return;
-    final current = state.profileFor(account.id);
+    final id = widget.userId ?? state.user?.id;
+    if (id == null || _saving) return;
+    final current = state.profileFor(id);
+    final account = state.users.where((user) => user.id == id).firstOrNull;
     final story = _qui.text.trim();
+    final bios = Map<String, BioCopy>.from(current?.bios ?? const {});
+    bios['ca'] = BioCopy(
+      rol: _role.text.trim(),
+      qui: story,
+      trayectoria: _work.text.trim(),
+      agrada: _likes.text.trim(),
+      puntFort: _strength.text.trim(),
+    );
     setState(() => _saving = true);
     final known = {..._profileLanguages, ...introLanguages};
     final languages = _languages.where(known.contains).toList();
     final profile = CangurProfile(
-      userId: account.id,
-      nombre: _name.text.trim().isEmpty ? account.nombre : _name.text.trim(),
-      email: current?.email ?? account.email,
+      userId: id,
+      nombre: _name.text.trim().isEmpty ? (account?.nombre ?? current?.nombre ?? '') : _name.text.trim(),
+      email: current?.email ?? account?.email ?? '',
       descripcionPersonal: story,
       tarifaPorHora: current?.tarifaPorHora ?? 0,
       servicios: current?.servicios ?? const [],
@@ -111,6 +125,7 @@ class _CangurProfileTabState extends State<CangurProfileTab> {
       habilidades: current?.habilidades,
       fotos: _photos,
       exceptions: current?.exceptions,
+      bios: bios,
     );
     final error = await state.saveCangurProfile(profile);
     if (!mounted) return;
@@ -118,6 +133,12 @@ class _CangurProfileTabState extends State<CangurProfileTab> {
       _saving = false;
       _toast = error == null;
     });
+    _toastTimer?.cancel();
+    if (error == null) {
+      _toastTimer = Timer(const Duration(milliseconds: 1800), () {
+        if (mounted) setState(() => _toast = false);
+      });
+    }
   }
 
   @override

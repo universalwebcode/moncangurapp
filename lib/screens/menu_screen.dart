@@ -6,6 +6,7 @@ import '../models/models.dart';
 import '../widgets/mc_widgets.dart';
 import 'chat_list_screen.dart';
 import 'family_profile_screen.dart';
+import 'father_support_screen.dart';
 import 'infants_screen.dart';
 import 'legal_screen.dart';
 
@@ -25,6 +26,8 @@ class MenuScreen extends StatelessWidget {
     final name = user?.nombre.trim() ?? '';
     final email = user?.email ?? '';
     final initial = name.isNotEmpty ? name[0].toUpperCase() : (email.isNotEmpty ? email[0].toUpperCase() : 'M');
+    final rawPhoto = user?.perfil['foto'];
+    final photo = rawPhoto is String ? rawPhoto : '';
     return ColoredBox(
       color: colors.bg,
       child: Column(
@@ -38,7 +41,7 @@ class MenuScreen extends StatelessWidget {
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
                   children: [
-                    _UserCard(colors: colors, initial: initial, name: name, email: email, onTap: () => _openProfile(context)),
+                    _UserCard(colors: colors, initial: initial, name: name, email: email, photo: photo, onTap: () => _openProfile(context)),
                     const SizedBox(height: 26),
                     _Group(
                       colors: colors,
@@ -60,8 +63,8 @@ class MenuScreen extends StatelessWidget {
                       colors: colors,
                       title: mn(lang, 'comms'),
                       rows: [
-                        _RowData(Icons.chat_bubble_outline, mn(lang, 'chat'), onTap: () => _openChat(context)),
-                        _RowData(Icons.help_outline, mn(lang, 'help'), soon: mn(lang, 'soon')),
+                        _RowData(Icons.chat_bubble_outline, mn(lang, 'chat'), badge: state.unreadChatCount(support: false), badgeKey: const Key('menu-chat-badge'), onTap: () => _openChat(context)),
+                        _RowData(Icons.help_outline, mn(lang, 'help'), badge: state.unreadChatCount(support: true), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const FatherSupportScreen()))),
                       ],
                     ),
                     _Group(
@@ -79,6 +82,14 @@ class MenuScreen extends StatelessWidget {
                         _RowData(Icons.shield_outlined, mn(lang, 'privacy'), onTap: () => _openLegal(context, LegalSection.privacy)),
                         _RowData(Icons.autorenew, mn(lang, 'cancel'), onTap: () => _openLegal(context, LegalSection.cancel)),
                       ],
+                    ),
+                    AppearanceSwitch(
+                      card: colors.card,
+                      ink: colors.ink,
+                      line: colors.line,
+                      iconBg: colors.menta15,
+                      iconColor: colors.brun,
+                      shadow: colors.shadow,
                     ),
                     _LogoutButton(
                       colors: colors,
@@ -196,12 +207,13 @@ class _LangPills extends StatelessWidget {
 }
 
 class _UserCard extends StatelessWidget {
-  const _UserCard({required this.colors, required this.initial, required this.name, required this.email, required this.onTap});
+  const _UserCard({required this.colors, required this.initial, required this.name, required this.email, required this.photo, required this.onTap});
 
   final _MenuColors colors;
   final String initial;
   final String name;
   final String email;
+  final String photo;
   final VoidCallback onTap;
 
   @override
@@ -221,13 +233,7 @@ class _UserCard extends StatelessWidget {
           ),
           child: Row(
             children: [
-              Container(
-                width: 56,
-                height: 56,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(color: colors.menta, borderRadius: BorderRadius.circular(16)),
-                child: Text(initial, style: const TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 24, color: Color(0xFF2C3A33))),
-              ),
+              ProfilePhoto(key: ValueKey(photo), photo: photo, initial: initial, size: 56, radius: 16, background: colors.menta),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
@@ -249,12 +255,13 @@ class _UserCard extends StatelessWidget {
 }
 
 class _RowData {
-  const _RowData(this.icon, this.label, {this.onTap, this.soon});
+  const _RowData(this.icon, this.label, {this.onTap, this.badge = 0, this.badgeKey});
 
   final IconData icon;
   final String label;
   final VoidCallback? onTap;
-  final String? soon;
+  final int badge;
+  final Key? badgeKey;
 }
 
 class _Group extends StatelessWidget {
@@ -325,15 +332,8 @@ class _MenuRow extends StatelessWidget {
               Expanded(
                 child: Text(data.label, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, fontSize: 15, color: colors.ink)),
               ),
-              if (data.soon != null) ...[
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                  decoration: BoxDecoration(color: colors.menta15, borderRadius: BorderRadius.circular(999)),
-                  child: Text(
-                    data.soon!.toUpperCase(),
-                    style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 11, letterSpacing: 0.3, color: colors.brun),
-                  ),
-                ),
+              if (data.badge > 0) ...[
+                UnreadCount(data.badge, badgeKey: data.badgeKey),
                 const SizedBox(width: 8),
               ],
               Icon(Icons.chevron_right, size: 18, color: colors.text2),

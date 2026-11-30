@@ -1,5 +1,6 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'firebase_options.dart';
 import 'models/models.dart';
@@ -33,10 +34,21 @@ class CangurApp extends StatelessWidget {
         title: 'Mon Cangur',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light(),
+        themeMode: ThemeMode.light,
         builder: (context, child) {
+          final state = AppScope.of(context);
+          final media = MediaQuery.of(context);
+          final brightness = state.themeOverride ?? Brightness.light;
+          final overlay = brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark;
           return MediaQuery(
-            data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
-            child: child ?? const SizedBox.shrink(),
+            data: media.copyWith(alwaysUse24HourFormat: true, platformBrightness: brightness),
+            child: AnnotatedRegion<SystemUiOverlayStyle>(
+              value: overlay.copyWith(statusBarColor: Colors.transparent, systemNavigationBarColor: const Color(0xFFFAF8F5)),
+              child: Theme(
+                data: brightness == Brightness.dark ? ThemeData(brightness: Brightness.dark, useMaterial3: true, scaffoldBackgroundColor: const Color(0xFF181511)) : AppTheme.light(),
+                child: child ?? const SizedBox.shrink(),
+              ),
+            ),
           );
         },
         initialRoute: '/login',

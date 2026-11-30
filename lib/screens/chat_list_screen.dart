@@ -28,10 +28,11 @@ class _ChatListScreenState extends State<ChatListScreen> {
     final state = AppScope.of(context);
     final lang = state.lang;
     final colors = _ChatColors.of(context);
+    final mine = state.user?.id ?? '';
     final threads = [
       for (final booking in state.bookingsForCurrent())
-        if (booking.canguroId != null && booking.canguroId!.isNotEmpty) booking,
-    ]..sort((a, b) => b.fecha.compareTo(a.fecha));
+        if (booking.canguroId != null && booking.canguroId!.isNotEmpty && booking.estado != 'denegada' && booking.estado != 'cancelada' && chatHasText(state.chatPreviews[booking.id])) booking,
+    ]..sort((a, b) => compareChatBookings(a, b, state.chatPreviews, mine));
     return Scaffold(
       backgroundColor: colors.bg,
       body: SafeArea(
@@ -68,16 +69,22 @@ class _ChatListScreenState extends State<ChatListScreen> {
                           separatorBuilder: (_, _) => const SizedBox(height: 12),
                           itemBuilder: (context, index) {
                             final booking = threads[index];
+                            final father = state.user?.role != UserRole.cangur;
+                            final open = !father || serviceChatOpen(booking);
                             final preview = state.chatPreviews[booking.id];
                             final name = state.user?.role == UserRole.cangur ? _familyName(booking) : _carerName(state, booking);
                             final last = preview?.ultimoMensaje ?? '';
+                            final unread = preview != null && preview.pendingFor(mine) ? 1 : 0;
+                            final subtitle = open ? (last.isEmpty ? cx(lang, 'start') : last) : cx(lang, 'chatLocked');
                             return Material(
                               color: colors.card,
                               borderRadius: BorderRadius.circular(16),
                               child: InkWell(
-                                onTap: () {
-                                  Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(booking: booking)));
-                                },
+                                onTap: open
+                                    ? () {
+                                        Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(booking: booking)));
+                                      }
+                                    : null,
                                 borderRadius: BorderRadius.circular(16),
                                 child: Container(
                                   padding: const EdgeInsets.all(14),
@@ -101,15 +108,19 @@ class _ChatListScreenState extends State<ChatListScreen> {
                                             ),
                                             const SizedBox(height: 4),
                                             Text(
-                                              last.isEmpty ? cx(lang, 'start') : last,
-                                              maxLines: 1,
+                                              subtitle,
+                                              maxLines: 2,
                                               overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(fontFamily: 'Nunito', fontSize: 13.5, color: last.isEmpty ? colors.text2 : colors.text),
+                                              style: TextStyle(fontFamily: 'Nunito', fontSize: 13.5, color: open && last.isNotEmpty ? colors.text : colors.text2),
                                             ),
                                           ],
                                         ),
                                       ),
-                                      Icon(Icons.chevron_right, color: colors.text2),
+                                      if (unread > 0) ...[
+                                        UnreadCount(unread, badgeKey: Key('unread-${booking.id}')),
+                                        const SizedBox(width: 8),
+                                      ],
+                                      Icon(open ? Icons.chevron_right : Icons.lock_outline, color: colors.text2),
                                     ],
                                   ),
                                 ),

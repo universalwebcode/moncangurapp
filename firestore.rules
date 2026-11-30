@@ -1,0 +1,247 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function usersDocPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function userData() {
+      return exists(usersDocPath()) ? get(usersDocPath()).data : {};
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.admin == true ||
+        request.auth.token.role == 'admin' ||
+        request.auth.token.role == 'administrador' ||
+        userData().get('role', '') == 'admin' ||
+        userData().get('rol', '') == 'admin' ||
+        userData().get('role', '') == 'administrador' ||
+        userData().get('rol', '') == 'administrador'
+      );
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function urgentOpen() {
+      return resource.data.tipoServicio == 'emergencia' &&
+        resource.data.estado == 'pendiente' &&
+        resource.data.canguroId == '' &&
+        resource.data.candidatas is list &&
+        request.auth.uid in resource.data.candidatas;
+    }
+
+    function urgentAccept() {
+      return isSignedIn() &&
+        urgentOpen() &&
+        request.resource.data.canguroId == request.auth.uid &&
+        request.resource.data.estado == 'confirmada' &&
+        request.resource.data.padreId == resource.data.padreId &&
+        request.resource.data.estadoPago == resource.data.estadoPago &&
+        request.resource.data.total == resource.data.total &&
+        request.resource.data.horaInicio == resource.data.horaInicio &&
+        request.resource.data.horaFin == resource.data.horaFin &&
+        request.resource.data.tipoServicio == resource.data.tipoServicio &&
+        request.resource.data.candidatas == resource.data.candidatas;
+    }
+
+    function urgentDecline() {
+      return isSignedIn() &&
+        urgentOpen() &&
+        request.resource.data.estado == 'pendiente' &&
+        request.resource.data.canguroId == '' &&
+        request.resource.data.candidatas is list &&
+        !(request.auth.uid in request.resource.data.candidatas) &&
+        request.resource.data.candidatas.size() == resource.data.candidatas.size() - 1 &&
+        request.resource.data.total == resource.data.total &&
+        request.resource.data.horaInicio == resource.data.horaInicio &&
+        request.resource.data.horaFin == resource.data.horaFin &&
+        request.resource.data.tipoServicio == resource.data.tipoServicio &&
+        request.resource.data.padreId == resource.data.padreId;
+    }
+
+    function isReservaParticipant() {
+      return isSignedIn() &&
+        (resource.data.padreId == request.auth.uid ||
+         resource.data.canguroId == request.auth.uid);
+    }
+
+    function isReservaCreateParticipant() {
+      return isSignedIn() &&
+        request.resource.data.padreId == request.auth.uid;
+    }
+
+    function isPerfilPadreOwner() {
+      return isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        resource.data.uid == request.auth.uid ||
+        resource.data.padreId == request.auth.uid
+      );
+    }
+
+    function isPerfilPadreCreateOwner() {
+      return isSignedIn() && (
+        request.resource.data.userId == request.auth.uid ||
+        request.resource.data.uid == request.auth.uid ||
+        request.resource.data.padreId == request.auth.uid
+      );
+    }
+
+    function isCanguroProfileOwner() {
+      return isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    function isCanguroProfileCreateOwner() {
+      return isSignedIn() && request.resource.data.userId == request.auth.uid;
+    }
+
+    function chatPath(chatId) {
+      return /databases/$(database)/documents/chats/$(chatId);
+    }
+
+    function chatData(chatId) {
+      return get(chatPath(chatId)).data;
+    }
+
+    function isChatMember(data) {
+      return data.padreId == request.auth.uid ||
+        data.canguroId == request.auth.uid ||
+        (data.participantes is list && request.auth.uid in data.participantes);
+    }
+
+    function isChatParticipant(chatId) {
+      return isSignedIn() && exists(chatPath(chatId)) && isChatMember(chatData(chatId));
+    }
+
+    // Colecciones antiguas (compatibilidad)
+    match /mq2z94l0/{document} {
+      allow create, read, write, delete: if isOwner(document);
+    }
+
+    match /y8j6ugd9/{document} {
+      allow create, read, write, delete: if isOwner(document);
+    }
+
+    match /Reservas/{document} {
+      allow read: if isSignedIn();
+      allow create, write, delete: if false;
+    }
+
+    match /Cangurs/{document} {
+      allow read: if isSignedIn();
+      allow create, write, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow create: if isOwner(userId);
+      allow read: if isSignedIn();
+      allow update: if isOwner(userId) || isAdmin();
+      allow delete: if false;
+    }
+
+    match /servicios/{docId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /perfiles_canguro/{profileId} {
+      allow read: if isSignedIn();
+      allow create: if isCanguroProfileCreateOwner() || isAdmin();
+      allow update: if isCanguroProfileOwner() || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    match /excepciones_disponibilidad/{docId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() &&
+        request.resource.data.userId == request.auth.uid;
+      allow delete: if isSignedIn() &&
+        (resource.data.userId == request.auth.uid || isAdmin());
+    }
+
+    // Lectura abierta a autenticados: la app hace listados globales (admin)
+    // y consultas por fecha de excepciones de otros canguros.
+    match /perfiles_padre/{docId} {
+      allow read: if isSignedIn();
+      allow create: if isPerfilPadreCreateOwner() || isAdmin();
+      allow update: if isPerfilPadreOwner() || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // Lectura abierta a autenticados: admin lista todas; padre/canguro filtran en cliente.
+    match /reservas/{reservaId} {
+      allow read: if isSignedIn();
+      allow create: if isReservaCreateParticipant();
+      allow update: if isReservaParticipant() || isAdmin() || urgentAccept() || urgentDecline();
+      allow delete: if isAdmin();
+    }
+
+    match /pagos/{pagoId} {
+      allow read, write: if false;
+    }
+
+    match /notificaciones/{noticeId} {
+      allow read: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        request.resource.data.userId is string &&
+        request.resource.data.userId.size() > 0 &&
+        request.resource.data.tipo is string &&
+        request.resource.data.titulo is string &&
+        request.resource.data.leida == false &&
+        request.resource.data.cerrada == false;
+      allow update: if isSignedIn() && (
+        (resource.data.userId == request.auth.uid &&
+          request.resource.data.userId == resource.data.userId &&
+          request.resource.data.diff(resource.data).changedKeys().hasOnly(['leida', 'cerrada'])) ||
+        (resource.data.tipo == 'urgentRequest' &&
+          request.resource.data.cerrada == true &&
+          request.resource.data.diff(resource.data).changedKeys().hasOnly(['cerrada']))
+      );
+      allow delete: if false;
+    }
+
+    match /reviews/{reviewId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() &&
+        request.resource.data.padreId == request.auth.uid &&
+        request.resource.data.canguroId is string &&
+        request.resource.data.rating is number;
+      allow update: if isSignedIn() &&
+        (resource.data.padreId == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() &&
+        (resource.data.padreId == request.auth.uid || isAdmin());
+    }
+
+    match /chats/{chatId} {
+      allow get: if isSignedIn() && (
+        !exists(chatPath(chatId)) ||
+        isChatMember(resource.data) ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (isChatMember(resource.data) || isAdmin());
+      allow create: if isSignedIn() && (
+        (request.resource.data.participantes is list &&
+          request.auth.uid in request.resource.data.participantes) ||
+        request.resource.data.padreId == request.auth.uid ||
+        request.resource.data.canguroId == request.auth.uid ||
+        isAdmin()
+      );
+      allow update: if isSignedIn() && (isChatMember(resource.data) || isAdmin());
+      allow delete: if false;
+
+      match /mensajes/{mensajeId} {
+        allow read: if isChatParticipant(chatId) || isAdmin();
+        allow create: if isSignedIn() &&
+          request.resource.data.remitenteId == request.auth.uid &&
+          (isChatParticipant(chatId) || isAdmin());
+        allow update, delete: if false;
+      }
+    }
+  }
+}

@@ -1,3 +1,4 @@
+import '../domain/time_slots.dart';
 import '../models/models.dart';
 
 const _rows = <String, List<String>>{
@@ -82,6 +83,12 @@ const _rows = <String, List<String>>{
   'deco': ["Decoració de l'espai infantil 🎈", 'Decoración del espacio infantil 🎈', 'Decorating the children’s space 🎈', 'Décoration de l’espace enfants 🎈'],
   'decoSub': ['Ens expliqueu com la voleu i us preparem una proposta.', 'Nos explicáis cómo la queréis y os preparamos una propuesta.', 'Tell us how you want it and we will prepare a proposal.', 'Vous nous expliquez comment vous la voulez et nous préparons une proposition.'],
   'decoPrice': ['des de 150 €', 'desde 150 €', 'from 150 €', 'dès 150 €'],
+  'decoAsk': [
+    'Especifica quina decoració vols',
+    'Especifica qué decoración quieres',
+    'Describe the decoration you want',
+    'Précise la décoration que tu veux',
+  ],
   'decoNote': [
     "La decoració és un complement del servei de cangur i cal sol·licitar-la amb un mínim de 3 setmanes d'antelació.",
     'La decoración es un complemento del servicio de cangur y hay que solicitarla con un mínimo de 3 semanas de antelación.',
@@ -137,12 +144,7 @@ const _rows = <String, List<String>>{
 const eventTypes = ['birthday', 'baptism', 'communion', 'wedding', 'private', 'corporate', 'other'];
 const eventActivities = ['paint', 'karaoke', 'zumba'];
 
-final eventSlots = <String>[
-  for (var hour = 8; hour <= 24; hour++) ...[
-    '${hour.toString().padLeft(2, '0')}:00',
-    if (hour < 24) '${hour.toString().padLeft(2, '0')}:30',
-  ],
-];
+final eventSlots = serviceSlots;
 
 String ev(AppLang lang, String key, [Map<String, String> vars = const {}]) {
   final row = _rows[key];

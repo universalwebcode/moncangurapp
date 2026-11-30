@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 
 const PRODUCTION_URL = 'https://sis.redsys.es/sis/realizarPago';
+const TEST_URL = 'https://sis-t.redsys.es:25443/sis/realizarPago';
 
 function zeroPad(buffer) {
   const extra = (8 - (buffer.length % 8)) % 8;
@@ -21,6 +22,16 @@ function diversify(order, secret) {
 
 function sign(merchantParametersBase64, order, secret) {
   return crypto.createHmac('sha256', diversify(order, secret)).update(merchantParametersBase64).digest('base64');
+}
+
+// Current Redsys notices use HMAC_SHA512_V2. The key is the first 16 characters
+// of the secret, not the 3DES key used by the older HMAC_SHA256_V1 requests.
+function signSha512(merchantParametersBase64, order, secret) {
+  const text = String(secret);
+  const key = Buffer.from(text.length >= 16 ? text.slice(0, 16) : text.padEnd(16, '0'), 'utf8');
+  const cipher = crypto.createCipheriv('aes-128-cbc', key, Buffer.alloc(16, 0));
+  const diversified = Buffer.concat([cipher.update(String(order), 'utf8'), cipher.final()]).toString('base64');
+  return crypto.createHmac('sha512', diversified).update(merchantParametersBase64).digest('base64');
 }
 
 function encodeParameters(params) {
@@ -45,17 +56,41 @@ function signaturesMatch(expected, received) {
   return crypto.timingSafeEqual(left, right);
 }
 
+// A form body turns "+" into a space. Base64 uses "+", so the bank signature
+// only matches after those spaces are restored.
+function normalizeBase64(value) {
+  return String(value ?? '').trim().replace(/ /g, '+');
+}
+
 function verifyNotification(merchantParametersBase64, signature, secret) {
-  const params = decodeParameters(merchantParametersBase64);
+  const parameters = normalizeBase64(merchantParametersBase64);
+  const received = normalizeBase64(signature);
+  const params = decodeParameters(parameters);
   const order = params.Ds_Order || params.DS_ORDER || params.DS_MERCHANT_ORDER;
-  if (!order || !signature) return { ok: false, params };
-  const expected = sign(merchantParametersBase64, order, secret);
-  return { ok: signaturesMatch(expected, signature), params };
+  if (!order || !received) return { ok: false, params };
+  let ok = false;
+  try {
+    ok = signaturesMatch(sign(parameters, order, secret), received);
+  } catch (error) {
+    ok = false;
+  }
+  if (!ok) ok = signaturesMatch(signSha512(parameters, order, secret), received);
+  return { ok, params };
 }
 
 function paymentAuthorised(params) {
   const code = Number.parseInt(params.Ds_Response, 10);
   return Number.isFinite(code) && code >= 0 && code <= 99;
+}
+
+// Bizum accepts Spanish mobiles only. Another prefix, such as Andorra +376,
+// makes the Redsys servlet answer HTTP 500 instead of the payment page.
+function bizumMobile(raw) {
+  if (typeof raw !== 'string') return '';
+  const compact = raw.replace(/[\s.-]/g, '');
+  const withPlus = compact.startsWith('+') ? compact : (compact.startsWith('34') ? `+${compact}` : '');
+  if (/^\+34[67]\d{8}$/.test(withPlus)) return withPlus;
+  return '';
 }
 
 function buildPayment({ secret, order, amountCents, fuc, terminal, notifyUrl, urlOk, urlKo, method, phone, language, bookingId, description }) {
@@ -75,11 +110,14 @@ function buildPayment({ secret, order, amountCents, fuc, terminal, notifyUrl, ur
     DS_MERCHANT_MERCHANTDATA: bookingId,
     DS_MERCHANT_CONSUMERLANGUAGE: language,
   };
-  if (method === 'bizum') params.DS_MERCHANT_PAYMETHODS = 'z';
-  if (phone) params.DS_MERCHANT_BIZUM_MOBILENUMBER = phone;
+  if (method === 'bizum') {
+    params.DS_MERCHANT_PAYMETHODS = 'z';
+    const mobile = bizumMobile(phone);
+    if (mobile) params.DS_MERCHANT_BIZUM_MOBILENUMBER = mobile;
+  }
   const parameters = encodeParameters(params);
   return {
-    url: process.env.REDSYS_URL || PRODUCTION_URL,
+    url: process.env.REDSYS_URL || TEST_URL,
     version: 'HMAC_SHA256_V1',
     parameters,
     signature: sign(parameters, order, secret),
@@ -94,5 +132,6 @@ module.exports = {
   decodeParameters,
   verifyNotification,
   paymentAuthorised,
+  bizumMobile,
   buildPayment,
 };

@@ -38,6 +38,7 @@ const _rows = <String, List<String>>{
     'If an account exists for that email, you will receive the instructions shortly.',
     'Si un compte existe pour cet e-mail, vous recevrez les instructions sous peu.',
   ],
+  'recoverLogin': ['Tornar a entrar', 'Volver a entrar', 'Back to sign in', 'Retour à la connexion'],
   'invalidEmail': [
     'Introdueix un correu electrònic vàlid.',
     'Introduce un correo electrónico válido.',
@@ -119,6 +120,7 @@ const _rows = <String, List<String>>{
   'profile': ['Perfil', 'Perfil', 'Profile', 'Profil'],
   'menu': ['Menú', 'Menú', 'Menu', 'Menu'],
   'signOut': ['Tancar sessió', 'Cerrar sesión', 'Sign out', 'Se déconnecter'],
+  'darkMode': ['Mode fosc', 'Modo oscuro', 'Dark mode', 'Mode sombre'],
   'oneCaregiver': [
     'Un cuidador és suficient per a aquest nombre de nens.',
     'Un cuidador es suficiente para este número de niños.',
@@ -176,6 +178,7 @@ const _rows = <String, List<String>>{
   'paid': ['Pagada', 'Pagada', 'Paid', 'Payée'],
   'failed': ['Pagament fallit', 'Pago fallido', 'Payment failed', 'Paiement échoué'],
   'quote': ['Pressupost', 'Presupuesto', 'Quote', 'Devis'],
+  'quoteSent': ['Pressupost enviat', 'Presupuesto enviado', 'Quote sent', 'Devis envoyé'],
   'confirmed': ['Confirmada', 'Confirmada', 'Confirmed', 'Confirmée'],
   'emptyBookings': [
     'Encara no tens reserves.',
@@ -609,6 +612,24 @@ const _rows = <String, List<String>>{
     'Firestore ha bloqueado el perfil. Revisa las reglas de users.',
     'Firestore blocked the profile. Check the users rules.',
     'Firestore a bloqué le profil. Vérifie les règles de users.',
+  ],
+  'noUrgentCarer': [
+    'Ara mateix no hi ha cap usuari cangur a qui enviar la sol·licitud.',
+    'Ahora mismo no hay ninguna usuaria cangur a quien enviar la solicitud.',
+    'There is no nanny account to send this request to right now.',
+    'Il n’y a aucun compte nounou à qui envoyer cette demande pour le moment.',
+  ],
+  'alreadyTaken': [
+    'Una altra cangur ja ha acceptat aquesta urgència.',
+    'Otra cangur ya ha aceptado esta urgencia.',
+    'Another nanny has already accepted this urgent request.',
+    'Une autre nounou a déjà accepté cette urgence.',
+  ],
+  'slotTaken': [
+    'Aquesta cangur ja té una reserva en aquesta franja.',
+    'Esta cangur ya tiene una reserva en esta franja.',
+    'This carer already has a booking in this time slot.',
+    'Cette nounou a déjà une réservation sur ce créneau.',
   ],
   'networkError': [
     "No s'ha pogut connectar. Torna-ho a provar.",

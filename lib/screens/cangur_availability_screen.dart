@@ -1,14 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../domain/availability.dart';
+import '../domain/time_slots.dart';
 import '../l10n/cangur_copy.dart';
 import '../models/models.dart';
 import '../widgets/mc_widgets.dart';
-
-final _times = [
-  for (var hour = 0; hour < 24; hour++)
-    for (final minute in ['00', '30']) '${hour.toString().padLeft(2, '0')}:$minute',
-];
 
 const _shortDays = [
   ['Dl', 'Dt', 'Dc', 'Dj', 'Dv', 'Ds', 'Dg'],
@@ -34,7 +30,9 @@ const _months = [
 const _shiftOrder = ['mati', 'tarda', 'nit'];
 
 class CangurAvailabilityScreen extends StatefulWidget {
-  const CangurAvailabilityScreen({super.key});
+  const CangurAvailabilityScreen({this.userId, super.key});
+
+  final String? userId;
 
   @override
   State<CangurAvailabilityScreen> createState() => _CangurAvailabilityScreenState();
@@ -64,7 +62,8 @@ class _CangurAvailabilityScreenState extends State<CangurAvailabilityScreen> {
     super.didChangeDependencies();
     if (_applied) return;
     final state = AppScope.of(context);
-    final profile = state.user == null ? null : state.profileFor(state.user!.id);
+    final id = widget.userId ?? state.user?.id;
+    final profile = id == null ? null : state.profileFor(id);
     _applied = true;
     for (final exception in profile?.exceptions ?? const <AvailabilityException>[]) {
       _days[exception.fecha] = _DayPlan.from(exception);
@@ -178,13 +177,14 @@ class _CangurAvailabilityScreenState extends State<CangurAvailabilityScreen> {
 
   Future<void> _save(AppLang lang) async {
     final state = AppScope.of(context);
-    if (state.user == null || _saving) return;
+    final id = widget.userId ?? state.user?.id;
+    if (id == null || _saving) return;
     setState(() => _saving = true);
     final days = [
       for (final entry in _days.entries)
         AvailabilityException(fecha: entry.key, disponible: entry.value.any, franjas: entry.value.bands()),
     ];
-    final error = await state.saveAvailability(days);
+    final error = await state.saveAvailability(days, userId: id);
     if (!mounted) return;
     setState(() {
       _saving = false;
@@ -216,9 +216,9 @@ class _CangurAvailabilityScreenState extends State<CangurAvailabilityScreen> {
                           _rich(cg(lang, 'availIntro'), TextStyle(fontFamily: 'Nunito', fontSize: 13.5, height: 1.55, color: colors.text2), TextStyle(fontFamily: 'Nunito', fontSize: 13.5, height: 1.55, fontWeight: FontWeight.w800, color: colors.ink)),
                           const SizedBox(height: 18),
                           _heading(colors, cg(lang, 'habitual')),
-                          _shiftCard(colors, lang, 'mati', cg(lang, 'morning'), cg(lang, 'defaultHours'), _morning),
-                          _shiftCard(colors, lang, 'tarda', cg(lang, 'afternoon'), cg(lang, 'defaultHours'), _afternoon),
-                          _shiftCard(colors, lang, 'nit', cg(lang, 'night'), cg(lang, 'nightCross'), _night, last: true),
+                          _shiftCard(colors, lang, 'mati', cg(lang, 'morning'), '06:00–14:00', _morning),
+                          _shiftCard(colors, lang, 'tarda', cg(lang, 'afternoon'), '14:00–22:00', _afternoon),
+                          _shiftCard(colors, lang, 'nit', cg(lang, 'night'), '22:00–06:00', _night, last: true),
                           const SizedBox(height: 24),
                           _heading(colors, cg(lang, 'fillMonth')),
                           _quickCard(colors, lang),
@@ -341,9 +341,9 @@ class _CangurAvailabilityScreenState extends State<CangurAvailabilityScreen> {
               ],
             ),
           ),
-          _timeBox(colors, hours.from, (value) => setState(() => hours.from = value)),
+          _timeBox(colors, shift, hours.from, (value) => setState(() => _setEdge(hours, shift, value, start: true))),
           Padding(padding: const EdgeInsets.symmetric(horizontal: 7), child: Text('–', style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, color: colors.text2))),
-          _timeBox(colors, hours.to, (value) => setState(() => hours.to = value)),
+          _timeBox(colors, shift, hours.to, (value) => setState(() => _setEdge(hours, shift, value, start: false))),
         ],
       ),
     );
@@ -597,9 +597,9 @@ class _CangurAvailabilityScreenState extends State<CangurAvailabilityScreen> {
                   const SizedBox(height: 8),
                   Row(
                     children: [
-                      _timeBox(colors, hours.from, (value) => setSheet(() => hours.from = value)),
+                      _timeBox(colors, shift, hours.from, (value) => setSheet(() => _setEdge(hours, shift, value, start: true))),
                       Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Text('–', style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, color: colors.text2))),
-                      _timeBox(colors, hours.to, (value) => setSheet(() => hours.to = value)),
+                      _timeBox(colors, shift, hours.to, (value) => setSheet(() => _setEdge(hours, shift, value, start: false))),
                     ],
                   ),
                 ],
@@ -611,8 +611,20 @@ class _CangurAvailabilityScreenState extends State<CangurAvailabilityScreen> {
     );
   }
 
-  Widget _timeBox(_Look colors, String value, ValueChanged<String> onChanged) {
-    final selected = _times.contains(value) ? value : _times.first;
+  void _setEdge(_Shift hours, String shift, String value, {required bool start}) {
+    if (start) {
+      hours.from = value;
+    } else {
+      hours.to = value;
+    }
+    final ordered = orderedShift(shift, hours.from, hours.to, movedStart: start);
+    hours.from = ordered.$1;
+    hours.to = ordered.$2;
+  }
+
+  Widget _timeBox(_Look colors, String shift, String value, ValueChanged<String> onChanged) {
+    final slots = shiftSlots(shift);
+    final selected = slots.contains(value) ? value : slots.first;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6),
       decoration: BoxDecoration(color: colors.bg, borderRadius: BorderRadius.circular(10), border: Border.all(color: colors.line, width: 1.5)),
@@ -623,7 +635,7 @@ class _CangurAvailabilityScreenState extends State<CangurAvailabilityScreen> {
           borderRadius: BorderRadius.circular(12),
           dropdownColor: colors.card,
           style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, fontSize: 14, color: colors.ink),
-          items: [for (final time in _times) DropdownMenuItem(value: time, child: Text(time))],
+          items: [for (final time in slots) DropdownMenuItem(value: time, child: Text(time))],
           onChanged: (next) {
             if (next != null) onChanged(next);
           },
@@ -807,9 +819,9 @@ class _DayPlan {
     final plan = _DayPlan();
     if (!exception.disponible) return plan;
     for (final band in exception.franjas) {
-      final shift = _Shift(band.inicio, band.fin);
       final kind = band.torn ?? _guess(band);
-      plan.set(kind, shift);
+      final ordered = orderedShift(kind, band.inicio, band.fin, movedStart: false);
+      plan.set(kind, _Shift(ordered.$1, ordered.$2));
     }
     return plan;
   }
@@ -817,8 +829,7 @@ class _DayPlan {
 
 String _guess(TimeBand band) {
   final start = minutesOf(band.inicio);
-  final end = minutesOf(band.fin);
-  if (start == null || end == null || end <= start || start >= 20 * 60) return 'nit';
+  if (start == null || start >= 22 * 60 || start < 6 * 60) return 'nit';
   if (start >= 14 * 60) return 'tarda';
   return 'mati';
 }

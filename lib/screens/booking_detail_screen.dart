@@ -1,5 +1,5 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../l10n/app_copy.dart';
@@ -8,6 +8,7 @@ import '../l10n/reserva_copy.dart';
 import '../models/models.dart';
 import '../services/redsys_browser.dart';
 import '../services/redsys_payment.dart';
+import 'redsys_checkout_screen.dart';
 import '../state/app_state.dart';
 import '../widgets/mc_widgets.dart';
 
@@ -30,7 +31,9 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
 
   bool get _pending => booking.estadoPago != 'pagada' && booking.estadoPago != 'pagado' && booking.estadoPago != 'fallido';
 
-  bool get _canPay => _pending && (booking.total ?? 0) > 0 && !_paying && !_confirming;
+  bool get _awaitingCarer => booking.tipoServicio == 'emergencia' && booking.estado != 'confirmada';
+
+  bool get _canPay => _pending && !_awaitingCarer && (booking.total ?? 0) > 0 && !_paying && !_confirming;
 
   @override
   void initState() {
@@ -64,7 +67,7 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
       (rt(lang, 'children'), kids),
       (rt(lang, 'cangur'), carer.isEmpty ? state.tr('noAssigned') : carer),
       (rt(lang, 'address'), address.isEmpty ? '—' : address),
-      if (booking.total != null) (rt(lang, 'total'), money(booking.total!)),
+      if (booking.total != null && state.user?.role != UserRole.cangur) (rt(lang, 'total'), money(booking.total!)),
     ];
     return Scaffold(
       backgroundColor: colors.bg,
@@ -162,7 +165,11 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
                           ),
                         ),
                       ],
-                      if (mine && _pending && (booking.total ?? 0) > 0) ...[
+                      if (mine && _awaitingCarer && _pending) ...[
+                        const SizedBox(height: 22),
+                        Text(rt(lang, 'urgentWaitPay'), style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, fontSize: 14.5, height: 1.45, color: colors.text2)),
+                      ],
+                      if (mine && _pending && !_awaitingCarer && (booking.total ?? 0) > 0) ...[
                         const SizedBox(height: 22),
                         if (_error != null) ...[
                           Text(_error!, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, height: 1.4, color: colors.brun)),
@@ -212,8 +219,14 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
     if (!_canPay) return;
     final state = AppScope.of(context);
     final lang = state.lang;
-    final tab = openPaymentTab();
-    if (tab == null) {
+    final block = await state.paymentSlotBlock(booking);
+    if (!mounted) return;
+    if (block != null) {
+      setState(() => _error = state.tr(block));
+      return;
+    }
+    final webTab = kIsWeb ? openPaymentTab() : null;
+    if (kIsWeb && webTab == null) {
       setState(() => _error = rt(lang, 'payBlocked'));
       return;
     }
@@ -225,12 +238,30 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
       final form = await const RedsysPayment().create(
         bookingId: booking.id,
         amountCents: ((booking.total ?? 0) * 100).round(),
+        method: 'card',
+        origin: kIsWeb ? browserOrigin() : hostedPaymentOrigin,
+        phone: state.user?.telefono ?? '',
+        lang: lang.name,
       );
       _order = form.order.isEmpty ? null : form.order;
-      submitRedsysForm(url: form.url, version: form.version, parameters: form.parameters, signature: form.signature);
+      if (kIsWeb) {
+        submitRedsysForm(url: form.url, version: form.version, parameters: form.parameters, signature: form.signature);
+        return;
+      }
+      if (!mounted) return;
+      setState(() => _paying = false);
+      final result = await Navigator.of(context).push<RedsysCheckoutResult>(
+        MaterialPageRoute(builder: (_) => RedsysCheckoutScreen(form: form, title: rt(lang, 'payCheckout'))),
+      );
+      if (!mounted || result == null) return;
+      if (result == RedsysCheckoutResult.unavailable) {
+        setState(() => _error = rt(lang, 'payFailed'));
+        return;
+      }
+      _onRedsys(result == RedsysCheckoutResult.paid, form.order);
     } catch (error) {
       final message = _payFailure(lang, error);
-      tab.showMessage(rt(lang, 'payTitle'), message);
+      webTab?.showMessage(rt(lang, 'payTitle'), message);
       if (mounted) setState(() => _error = message);
     } finally {
       if (mounted) setState(() => _paying = false);
@@ -255,39 +286,20 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
       setState(() => _error = rt(lang, 'payFailed'));
       return;
     }
-    _waitForBank();
+    _savePaid();
   }
 
-  Future<void> _waitForBank() async {
+  Future<void> _savePaid() async {
     final lang = AppScope.of(context).lang;
     setState(() {
       _confirming = true;
       _error = null;
     });
-    for (var attempt = 0; attempt < 15; attempt++) {
-      final snap = await FirebaseFirestore.instance.collection('reservas').doc(booking.id).get();
-      if (!mounted) return;
-      final status = snap.data()?['estadoPago'];
-      if (status == 'pagada' || status == 'pagado') {
-        booking.estado = 'confirmada';
-        AppScope.of(context).setPayment(booking.id, true);
-        setState(() => _confirming = false);
-        return;
-      }
-      if (status == 'fallido') {
-        AppScope.of(context).setPayment(booking.id, false);
-        setState(() {
-          _confirming = false;
-          _error = rt(lang, 'payFailed');
-        });
-        return;
-      }
-      await Future<void>.delayed(const Duration(seconds: 2));
-    }
+    final error = await AppScope.of(context).confirmPaid(booking.id);
     if (!mounted) return;
     setState(() {
       _confirming = false;
-      _error = rt(lang, 'payPending');
+      if (error != null) _error = error == 'rulesDenied' ? AppScope.of(context).tr('rulesDenied') : rt(lang, 'payFailed');
     });
   }
 

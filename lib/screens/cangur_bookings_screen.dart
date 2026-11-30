@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/bookings_copy.dart';
+import '../l10n/notice_copy.dart';
 import '../l10n/cangur_copy.dart';
 import '../l10n/chat_copy.dart';
 import '../l10n/menu_copy.dart';
 import '../models/models.dart';
 import '../widgets/mc_widgets.dart';
 import 'booking_detail_screen.dart';
+import 'cangur_chat_screen.dart';
+import 'cangur_family_screen.dart';
 import 'chat_screen.dart';
 
 class CangurBookingsScreen extends StatefulWidget {
@@ -38,7 +41,7 @@ class _CangurBookingsScreenState extends State<CangurBookingsScreen> {
     final state = AppScope.of(context);
     final lang = state.lang;
     final colors = _Look.of(context);
-    final items = state.bookingsForCurrent().where((booking) => booking.estado != 'denegada' && booking.estado != 'presupuesto').toList();
+    final items = state.bookingsForCurrent().where((booking) => booking.estado != 'denegada' && booking.estado != 'presupuesto' && booking.estado != 'respondida').toList();
     final upcoming = [for (final booking in items) if (!_past(booking)) booking]..sort((a, b) => a.fecha.compareTo(b.fecha));
     final history = [for (final booking in items) if (_past(booking)) booking]..sort((a, b) => b.fecha.compareTo(a.fecha));
     final shown = _history ? history : upcoming;
@@ -86,7 +89,7 @@ class _CangurBookingsScreenState extends State<CangurBookingsScreen> {
                   itemCount: shown.length,
                   itemBuilder: (context, index) => Padding(
                     padding: const EdgeInsets.only(bottom: 14),
-                    child: _Card(colors: colors, booking: shown[index], history: _history, showChat: widget.showChat),
+                    child: _Card(colors: colors, booking: shown[index], history: _history, showChat: widget.showChat, showFamily: true),
                   ),
                 ),
         ),
@@ -160,13 +163,40 @@ class _CangurBookingsScreenState extends State<CangurBookingsScreen> {
   }
 }
 
+Future<void> _askExtraHours(BuildContext context, Booking booking) async {
+  final lang = AppScope.of(context).lang;
+  final controller = TextEditingController();
+  final minutes = await showDialog<int>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(nt(lang, 'extra'), style: const TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800)),
+      content: TextField(
+        key: const Key('extra-hours-input'),
+        controller: controller,
+        keyboardType: TextInputType.number,
+        decoration: InputDecoration(hintText: nt(lang, 'extraHint')),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, int.tryParse(controller.text.trim())),
+          child: Text(nt(lang, 'save')),
+        ),
+      ],
+    ),
+  );
+  controller.dispose();
+  if (minutes == null || !context.mounted) return;
+  await AppScope.of(context).reportExtraHours(booking, minutes);
+}
+
 class _Card extends StatelessWidget {
-  const _Card({required this.colors, required this.booking, required this.history, this.showChat = false});
+  const _Card({required this.colors, required this.booking, required this.history, this.showChat = false, this.showFamily = false});
 
   final _Look colors;
   final Booking booking;
   final bool history;
   final bool showChat;
+  final bool showFamily;
 
   @override
   Widget build(BuildContext context) {
@@ -174,8 +204,7 @@ class _Card extends StatelessWidget {
     final lang = state.lang;
     final review = history ? state.reviewOnBooking(booking.id) : null;
     final family = booking.padreNombre.trim().isEmpty ? '—' : booking.padreNombre.trim();
-    final pill = history ? _Pill(bk(lang, 'completed'), _Kind.done) : (booking.estado == 'confirmada' ? _Pill(state.tr('confirmed'), _Kind.ok) : _Pill(state.tr('pending'), _Kind.wait));
-    final price = booking.total == null ? '—' : _euro(booking.total!);
+    final pill = history || booking.estado == 'finalizada' ? _Pill(bk(lang, 'completed'), _Kind.done) : (booking.estado == 'confirmada' ? _Pill(state.tr('confirmed'), _Kind.ok) : _Pill(state.tr('pending'), _Kind.wait));
     return Material(
       color: colors.card,
       borderRadius: BorderRadius.circular(18),
@@ -236,8 +265,54 @@ class _Card extends StatelessWidget {
                   Expanded(child: _fact(colors, cg(lang, 'children'), _kids(lang, booking.numeroNinos))),
                 ],
               ),
-              const SizedBox(height: 10),
-              _fact(colors, cg(lang, 'yourPay'), price, pay: true),
+              if (showFamily && (booking.canguroId?.isNotEmpty ?? false)) ...[
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    if (!history) Expanded(child: _familyButton(context, colors, lang, booking)) else const Spacer(),
+                    if (!history) const SizedBox(width: 8),
+                    _chatButton(context, colors, booking),
+                  ],
+                ),
+              ],
+              if (booking.estado == 'confirmada' || booking.estado == 'finalizada') ...[
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    if (booking.estado == 'confirmada') ...[
+                      Expanded(
+                        child: OutlinedButton(
+                          key: Key('finish-service-${booking.id}'),
+                          onPressed: () => AppScope.of(context).finishService(booking),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: colors.ink,
+                            side: BorderSide(color: colors.line, width: 1.5),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            textStyle: const TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 13.5),
+                          ),
+                          child: Text(nt(lang, 'finish')),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: OutlinedButton(
+                        key: Key('extra-hours-${booking.id}'),
+                        onPressed: () => _askExtraHours(context, booking),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: colors.ink,
+                          side: BorderSide(color: colors.line, width: 1.5),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          textStyle: const TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 13.5),
+                        ),
+                        child: Text(nt(lang, 'extra')),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               if (showChat) ...[
                 const SizedBox(height: 14),
                 SizedBox(
@@ -279,6 +354,41 @@ class _Card extends StatelessWidget {
       ),
     );
   }
+
+  Widget _familyButton(BuildContext context, _Look colors, AppLang lang, Booking booking) {
+    return Material(
+      color: colors.menta15,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CangurFamilyScreen(booking: booking))),
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+          child: Row(
+            children: [
+              Icon(Icons.family_restroom, size: 18, color: colors.mentaD),
+              const SizedBox(width: 6),
+              Expanded(child: Text(cg(lang, 'seeFamily'), maxLines: 2, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 12.5, height: 1.2, color: colors.ink))),
+              Icon(Icons.chevron_right, size: 18, color: colors.text2),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _chatButton(BuildContext context, _Look colors, Booking booking) {
+    return Material(
+      color: colors.mentaD,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        key: Key('booking-chat-${booking.id}'),
+        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CangurChatScreen(openBooking: booking))),
+        borderRadius: BorderRadius.circular(12),
+        child: const SizedBox(width: 48, height: 48, child: Icon(Icons.chat_bubble_outline, color: Colors.white, size: 20)),
+      ),
+    );
+  }
 }
 
 class _Pill {
@@ -311,24 +421,22 @@ class _Pill {
 
 enum _Kind { ok, wait, done }
 
-Widget _fact(_Look colors, String label, String value, {bool pay = false}) {
+Widget _fact(_Look colors, String label, String value) {
   return Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       Text(label.toUpperCase(), style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, fontSize: 11.5, letterSpacing: 0.4, color: colors.text2)),
       const SizedBox(height: 2),
-      Text(value, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, fontSize: 14.5, color: pay ? colors.mentaD : colors.ink)),
+      Text(value, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, fontSize: 14.5, color: colors.ink)),
     ],
   );
 }
 
 bool _past(Booking booking) {
-  if (booking.estado == 'completada' || booking.estado == 'completado') return true;
   final now = DateTime.now();
   final today = DateTime(now.year, now.month, now.day);
   final day = DateTime(booking.fecha.year, booking.fecha.month, booking.fecha.day);
-  if (!day.isBefore(today)) return false;
-  return booking.estado != 'pendiente' && booking.estado != 'presupuesto';
+  return day.isBefore(today);
 }
 
 String _kids(AppLang lang, int count) {
@@ -361,8 +469,6 @@ int? _minutes(String value) {
   if (hour == null || minute == null) return null;
   return hour * 60 + minute;
 }
-
-String _euro(double value) => '${value.toStringAsFixed(2).replaceAll('.', ',')} €';
 
 class _Look {
   const _Look({

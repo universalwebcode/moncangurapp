@@ -21,6 +21,7 @@ class CangurMenuScreen extends StatelessWidget {
     final name = user?.nombre.trim() ?? '';
     final email = user?.email ?? '';
     final initial = name.isNotEmpty ? name[0].toUpperCase() : (email.isNotEmpty ? email[0].toUpperCase() : 'C');
+    final photo = state.profileFor(user?.id ?? '')?.photoUrl ?? '';
     return Scaffold(
       backgroundColor: colors.bg,
       body: SafeArea(
@@ -71,13 +72,15 @@ class CangurMenuScreen extends StatelessWidget {
                             decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), border: Border.all(color: colors.line, width: 1.5)),
                             child: Row(
                               children: [
-                                Container(
-                                  width: 56,
-                                  height: 56,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(color: const Color(0xFF6E82A6), borderRadius: BorderRadius.circular(16)),
-                                  child: Text(initial, style: const TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 24, color: Colors.white)),
-                                ),
+                                photo.trim().isEmpty
+                                    ? Container(
+                                        width: 56,
+                                        height: 56,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(color: const Color(0xFF6E82A6), borderRadius: BorderRadius.circular(16)),
+                                        child: Text(initial, style: const TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 24, color: Colors.white)),
+                                      )
+                                    : ProfilePhoto(key: ValueKey(photo), photo: photo, initial: initial, size: 56, radius: 16, background: const Color(0xFF6E82A6)),
                                 const SizedBox(width: 14),
                                 Expanded(
                                   child: Column(
@@ -104,13 +107,21 @@ class CangurMenuScreen extends StatelessWidget {
                         _Row(Icons.schedule, cg(lang, 'myAvailability'), onTap: onOpenAvailability),
                       ]),
                       _group(colors, mn(lang, 'comms'), [
-                        _Row(Icons.chat_bubble_outline, cg(lang, 'chatParents'), onTap: () {
+                        _Row(Icons.chat_bubble_outline, cg(lang, 'chatParents'), badge: state.unreadChatCount(support: false), badgeKey: const Key('menu-chat-badge'), onTap: () {
                           Navigator.push(context, MaterialPageRoute(builder: (_) => const CangurChatScreen()));
                         }),
-                        _Row(Icons.help_outline, cg(lang, 'support'), onTap: () {
+                        _Row(Icons.help_outline, cg(lang, 'support'), badge: state.unreadChatCount(support: true), onTap: () {
                           Navigator.push(context, MaterialPageRoute(builder: (_) => const CangurChatScreen(openTeam: true)));
                         }),
                       ]),
+                      AppearanceSwitch(
+                        card: colors.card,
+                        ink: colors.ink,
+                        line: colors.line,
+                        iconBg: colors.menta15,
+                        iconColor: colors.brun,
+                        shadow: colors.shadow,
+                      ),
                       OutlinedButton.icon(
                         onPressed: () {
                           state.signOut();
@@ -169,11 +180,13 @@ class CangurMenuScreen extends StatelessWidget {
 }
 
 class _Row {
-  const _Row(this.icon, this.label, {this.onTap});
+  const _Row(this.icon, this.label, {this.onTap, this.badge = 0, this.badgeKey});
 
   final IconData icon;
   final String label;
   final VoidCallback? onTap;
+  final int badge;
+  final Key? badgeKey;
 
   Widget build(_MenuColors colors) {
     return InkWell(
@@ -191,6 +204,10 @@ class _Row {
             ),
             const SizedBox(width: 13),
             Expanded(child: Text(label, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, fontSize: 15, color: colors.ink))),
+            if (badge > 0) ...[
+              UnreadCount(badge, badgeKey: badgeKey),
+              const SizedBox(width: 8),
+            ],
             Icon(Icons.chevron_right, size: 18, color: colors.text2),
           ],
         ),

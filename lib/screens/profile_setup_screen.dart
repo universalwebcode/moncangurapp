@@ -42,6 +42,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   final _idNumber = TextEditingController();
   final _nationality = TextEditingController();
   final _kids = [_KidFields()];
+  final _anchors = <String, GlobalKey>{};
 
   String? _relation;
   String _serviceLang = 'ca';
@@ -50,6 +51,25 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   String _consent = 'xat';
   String? _source;
   String? _idType;
+  bool _showErrors = false;
+
+  @override
+  void initState() {
+    super.initState();
+    for (final controller in [_email, _family, _fullName, _phone, _address, _idNumber]) {
+      controller.addListener(_refreshErrors);
+    }
+    for (final kid in _kids) {
+      kid.name.addListener(_refreshErrors);
+    }
+  }
+
+  void _refreshErrors() {
+    if (!_showErrors || !mounted) return;
+    setState(() {});
+  }
+
+  GlobalKey _anchor(String id) => _anchors.putIfAbsent(id, GlobalKey.new);
 
   @override
   void didChangeDependencies() {
@@ -74,10 +94,57 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     super.dispose();
   }
 
+  List<_Gap> _gaps(AppLang lang) {
+    final gaps = <_Gap>[];
+    void add(String id, String label) => gaps.add(_Gap(id, label));
+    switch (_step) {
+      case 1:
+        if (_family.text.trim().isEmpty) add('family', pt(lang, 'familyName'));
+        if (_fullName.text.trim().isEmpty) add('name', pt(lang, 'fullName'));
+        if (_relation == null) add('relation', pt(lang, 'relation'));
+        if (_phone.text.trim().isEmpty) add('phone', pt(lang, 'phone'));
+        if (_email.text.trim().isEmpty) add('email', pt(lang, 'email'));
+        break;
+      case 2:
+        if (_address.text.trim().isEmpty) add('address', pt(lang, 'address'));
+        if (_parish == null) add('parish', pt(lang, 'parish'));
+        if (_pets == null) add('pets', pt(lang, 'pets'));
+        break;
+      case 3:
+        for (var i = 0; i < _kids.length; i++) {
+          final kid = _kids[i];
+          if (kid.name.text.trim().isEmpty) add('kid-$i', '${ptKid(lang, i + 1)} · ${pt(lang, 'kidName')}');
+          if (!profileBirthComplete(kid.day, kid.month, kid.year)) add('birth-$i', '${ptKid(lang, i + 1)} · ${pt(lang, 'birth')}');
+        }
+        break;
+      case 4:
+        if (_idType == null || _idType!.isEmpty) add('id-type', pt(lang, 'idDoc'));
+        if (_idNumber.text.trim().isEmpty) add('id-number', pt(lang, 'idNumber'));
+        break;
+    }
+    return gaps;
+  }
+
   Future<void> _next() async {
     if (_busy) return;
+    final lang = AppScope.of(context).lang;
+    final gaps = _gaps(lang);
+    if (gaps.isNotEmpty) {
+      setState(() => _showErrors = true);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final target = _anchor(gaps.first.id).currentContext;
+        if (target != null && target.mounted) {
+          Scrollable.ensureVisible(target, duration: const Duration(milliseconds: 280), alignment: 0.08);
+        }
+      });
+      return;
+    }
+    _showErrors = false;
     if (_step < 4) {
-      setState(() => _step += 1);
+      setState(() {
+        _error = null;
+        _step += 1;
+      });
       return;
     }
     final state = AppScope.of(context);
@@ -146,8 +213,24 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     final state = AppScope.of(context);
     final colors = _ProfileColors.of(context);
     final lang = state.lang;
+    final gaps = _showErrors ? _gaps(lang) : const <_Gap>[];
+    final invalid = {for (final gap in gaps) gap.id};
+    final missing = gaps.isEmpty ? null : pt(lang, 'missing').replaceAll('{fields}', gaps.map((gap) => gap.label).join(', '));
+    final theme = ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.light,
+      scaffoldBackgroundColor: colors.bg,
+      fontFamily: 'Nunito',
+      colorScheme: ColorScheme.light(
+        primary: colors.sage,
+        onPrimary: Colors.white,
+        surface: colors.card,
+        onSurface: colors.ink,
+        error: colors.danger,
+      ),
+    );
     return Theme(
-      data: Theme.of(context).copyWith(textTheme: Theme.of(context).textTheme.apply(fontFamily: 'NunitoSans', bodyColor: colors.ink)),
+      data: theme.copyWith(textTheme: theme.textTheme.apply(fontFamily: 'Nunito', bodyColor: colors.ink, displayColor: colors.ink)),
       child: Scaffold(
         backgroundColor: colors.bg,
         body: SafeArea(
@@ -168,10 +251,10 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                               key: ValueKey(_step),
                               padding: const EdgeInsets.fromLTRB(22, 8, 22, 26),
                               children: [
-                                if (_step == 1) ..._stepOne(colors, lang),
-                                if (_step == 2) ..._stepTwo(colors, lang),
-                                if (_step == 3) ..._stepThree(colors, lang),
-                                if (_step == 4) ..._stepFour(colors, lang),
+                                if (_step == 1) ..._stepOne(colors, lang, invalid),
+                                if (_step == 2) ..._stepTwo(colors, lang, invalid),
+                                if (_step == 3) ..._stepThree(colors, lang, invalid),
+                                if (_step == 4) ..._stepFour(colors, lang, invalid),
                               ],
                             ),
                     ),
@@ -181,9 +264,14 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                       colors: colors,
                       backLabel: '←',
                       nextLabel: _step == 4 ? pt(lang, 'create') : pt(lang, 'continue'),
+                      message: missing ?? _error,
                       showBack: _step > 1,
                       busy: _busy,
-                      onBack: () => setState(() => _step -= 1),
+                      onBack: () => setState(() {
+                        _showErrors = false;
+                        _error = null;
+                        _step -= 1;
+                      }),
                       onNext: _next,
                     ),
                 ],
@@ -195,17 +283,32 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     );
   }
 
-  List<Widget> _stepOne(_ProfileColors colors, AppLang lang) {
+  List<Widget> _stepOne(_ProfileColors colors, AppLang lang, Set<String> invalid) {
     return [
       _Title(colors: colors, title: pt(lang, 'hello'), subtitle: pt(lang, 'helloSub')),
-      _LabeledField(colors: colors, label: pt(lang, 'familyName'), child: _TextInput(colors: colors, controller: _family, hint: pt(lang, 'familyHint'))),
-      _LabeledField(colors: colors, label: pt(lang, 'fullName'), child: _TextInput(colors: colors, controller: _fullName, hint: pt(lang, 'fullHint'))),
       _LabeledField(
+        key: _anchor('family'),
+        colors: colors,
+        label: pt(lang, 'familyName'),
+        invalid: invalid.contains('family'),
+        child: _TextInput(colors: colors, controller: _family, hint: pt(lang, 'familyHint'), fieldKey: const Key('setup-family'), invalid: invalid.contains('family')),
+      ),
+      _LabeledField(
+        key: _anchor('name'),
+        colors: colors,
+        label: pt(lang, 'fullName'),
+        invalid: invalid.contains('name'),
+        child: _TextInput(colors: colors, controller: _fullName, hint: pt(lang, 'fullHint'), fieldKey: const Key('setup-name'), invalid: invalid.contains('name')),
+      ),
+      _LabeledField(
+        key: _anchor('relation'),
         colors: colors,
         label: pt(lang, 'relation'),
+        invalid: invalid.contains('relation'),
         child: _Chips(
           colors: colors,
           selected: _relation,
+          invalid: invalid.contains('relation'),
           options: [
             for (final key in _relations) _Option(key, pt(lang, 'rel${key[0].toUpperCase()}${key.substring(1)}')),
           ],
@@ -213,15 +316,19 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
         ),
       ),
       _LabeledField(
+        key: _anchor('phone'),
         colors: colors,
         label: pt(lang, 'phone'),
-        child: _TextInput(colors: colors, controller: _phone, hint: pt(lang, 'phoneHint'), keyboard: TextInputType.phone),
+        invalid: invalid.contains('phone'),
+        child: _TextInput(colors: colors, controller: _phone, hint: pt(lang, 'phoneHint'), keyboard: TextInputType.phone, fieldKey: const Key('setup-phone'), invalid: invalid.contains('phone')),
       ),
       _LabeledField(
+        key: _anchor('email'),
         colors: colors,
         label: pt(lang, 'email'),
         optional: pt(lang, 'emailFrom'),
-        child: _TextInput(colors: colors, controller: _email, readOnly: true),
+        invalid: invalid.contains('email'),
+        child: _TextInput(colors: colors, controller: _email, readOnly: true, invalid: invalid.contains('email')),
       ),
       _LabeledField(
         colors: colors,
@@ -249,24 +356,35 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     ];
   }
 
-  List<Widget> _stepTwo(_ProfileColors colors, AppLang lang) {
+  List<Widget> _stepTwo(_ProfileColors colors, AppLang lang, Set<String> invalid) {
     return [
       _Title(colors: colors, title: pt(lang, 'where'), subtitle: pt(lang, 'whereSub')),
-      _LabeledField(colors: colors, label: pt(lang, 'address'), child: _TextInput(colors: colors, controller: _address, hint: pt(lang, 'addressHint'))),
       _LabeledField(
+        key: _anchor('address'),
+        colors: colors,
+        label: pt(lang, 'address'),
+        invalid: invalid.contains('address'),
+        child: _TextInput(colors: colors, controller: _address, hint: pt(lang, 'addressHint'), fieldKey: const Key('setup-address'), invalid: invalid.contains('address')),
+      ),
+      _LabeledField(
+        key: _anchor('parish'),
         colors: colors,
         label: pt(lang, 'parish'),
+        invalid: invalid.contains('parish'),
         child: _MenuField(
           colors: colors,
           value: _parish,
           hint: pt(lang, 'select'),
+          invalid: invalid.contains('parish'),
           options: [for (final parish in profileParishes) _Option(parish, parish)],
           onChanged: (value) => setState(() => _parish = value),
         ),
       ),
       _LabeledField(
+        key: _anchor('pets'),
         colors: colors,
         label: pt(lang, 'pets'),
+        invalid: invalid.contains('pets'),
         child: Column(
           children: [
             _Toggle(
@@ -293,16 +411,20 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     ];
   }
 
-  List<Widget> _stepThree(_ProfileColors colors, AppLang lang) {
+  List<Widget> _stepThree(_ProfileColors colors, AppLang lang, Set<String> invalid) {
     return [
       _Title(colors: colors, title: pt(lang, 'kidsTitle'), subtitle: pt(lang, 'kidsSub')),
       for (var i = 0; i < _kids.length; i++)
         _KidCard(
           key: ObjectKey(_kids[i]),
+          nameKey: _anchor('kid-$i'),
+          birthKey: _anchor('birth-$i'),
           colors: colors,
           lang: lang,
           index: i + 1,
           kid: _kids[i],
+          nameInvalid: invalid.contains('kid-$i'),
+          birthInvalid: invalid.contains('birth-$i'),
           canRemove: _kids.length > 1,
           onChanged: () => setState(() {}),
           onRemove: () {
@@ -314,12 +436,16 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       _AddButton(
         colors: colors,
         label: pt(lang, 'addKid'),
-        onPressed: () => setState(() => _kids.add(_KidFields())),
+        onPressed: () {
+          final kid = _KidFields();
+          kid.name.addListener(_refreshErrors);
+          setState(() => _kids.add(kid));
+        },
       ),
     ];
   }
 
-  List<Widget> _stepFour(_ProfileColors colors, AppLang lang) {
+  List<Widget> _stepFour(_ProfileColors colors, AppLang lang, Set<String> invalid) {
     return [
       _Title(colors: colors, title: pt(lang, 'almost'), subtitle: pt(lang, 'almostSub')),
       _LabeledField(
@@ -374,9 +500,10 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
         ),
       ),
       _LabeledField(
+        key: _anchor('id-type'),
         colors: colors,
         label: pt(lang, 'idDoc'),
-        optional: pt(lang, 'idFor'),
+        invalid: invalid.contains('id-type') || invalid.contains('id-number'),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -387,6 +514,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                     colors: colors,
                     value: _idType,
                     hint: pt(lang, 'idType'),
+                    invalid: invalid.contains('id-type'),
                     options: [
                       _Option('passaport', pt(lang, 'passport')),
                       _Option('dni', pt(lang, 'dni')),
@@ -396,7 +524,18 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                   ),
                 ),
                 const SizedBox(width: 12),
-                Expanded(child: _TextInput(colors: colors, controller: _idNumber, hint: pt(lang, 'idNumber'))),
+                Expanded(
+                  child: KeyedSubtree(
+                    key: _anchor('id-number'),
+                    child: _TextInput(
+                      colors: colors,
+                      controller: _idNumber,
+                      hint: pt(lang, 'idNumber'),
+                      fieldKey: const Key('setup-id-number'),
+                      invalid: invalid.contains('id-number'),
+                    ),
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 12),
@@ -406,9 +545,14 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
           ],
         ),
       ),
-      if (_error != null) Text(_error!, style: TextStyle(color: colors.danger, fontWeight: FontWeight.w700, height: 1.35)),
     ];
   }
+}
+
+class _Gap {
+  const _Gap(this.id, this.label);
+  final String id;
+  final String label;
 }
 
 class _Option {
@@ -438,10 +582,11 @@ class _TopBar extends StatelessWidget {
                 height: 26,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(color: colors.menta, shape: BoxShape.circle),
-                child: const Text('🧸', style: TextStyle(fontSize: 15, height: 1)),
+                clipBehavior: Clip.antiAlias,
+                child: Image.asset('assets/images/ilustracions/benvinguda.jpg', width: 26, height: 26, fit: BoxFit.cover),
               ),
               const SizedBox(width: 9),
-              Text('Mon Cangur', style: TextStyle(fontFamily: 'Fredoka', fontWeight: FontWeight.w600, fontSize: 18, color: colors.sageDark)),
+              Text('Mon Cangur', style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w600, fontSize: 18, color: colors.sageDark)),
               const Spacer(),
               Container(
                 padding: const EdgeInsets.all(3),
@@ -518,7 +663,7 @@ class _Title extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(title, style: TextStyle(fontFamily: 'Fredoka', fontWeight: FontWeight.w600, fontSize: 26, height: 1.15, color: colors.ink)),
+        Text(title, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 26, height: 1.15, color: colors.ink)),
         const SizedBox(height: 6),
         Text(subtitle, style: TextStyle(fontSize: 14.5, color: colors.muted)),
         const SizedBox(height: 22),
@@ -528,12 +673,13 @@ class _Title extends StatelessWidget {
 }
 
 class _LabeledField extends StatelessWidget {
-  const _LabeledField({required this.colors, required this.label, required this.child, this.optional});
+  const _LabeledField({super.key, required this.colors, required this.label, required this.child, this.optional, this.invalid = false});
 
   final _ProfileColors colors;
   final String label;
   final String? optional;
   final Widget child;
+  final bool invalid;
 
   @override
   Widget build(BuildContext context) {
@@ -546,7 +692,7 @@ class _LabeledField extends StatelessWidget {
             padding: const EdgeInsets.only(left: 2, bottom: 7),
             child: Text.rich(
               TextSpan(
-                style: TextStyle(fontFamily: 'NunitoSans', fontSize: 13.5, fontWeight: FontWeight.w700, color: colors.ink),
+                style: TextStyle(fontFamily: 'Nunito', fontSize: 13.5, fontWeight: FontWeight.w700, color: invalid ? colors.danger : colors.ink),
                 children: [
                   TextSpan(text: label),
                   if (optional != null) TextSpan(text: '  $optional', style: TextStyle(fontWeight: FontWeight.w600, color: colors.muted)),
@@ -562,7 +708,7 @@ class _LabeledField extends StatelessWidget {
 }
 
 class _TextInput extends StatefulWidget {
-  const _TextInput({required this.colors, required this.controller, this.hint, this.keyboard, this.readOnly = false, this.maxLines = 1});
+  const _TextInput({required this.colors, required this.controller, this.hint, this.keyboard, this.readOnly = false, this.maxLines = 1, this.fieldKey, this.invalid = false});
 
   final _ProfileColors colors;
   final TextEditingController controller;
@@ -570,6 +716,8 @@ class _TextInput extends StatefulWidget {
   final TextInputType? keyboard;
   final bool readOnly;
   final int maxLines;
+  final Key? fieldKey;
+  final bool invalid;
 
   @override
   State<_TextInput> createState() => _TextInputState();
@@ -600,54 +748,67 @@ class _TextInputState extends State<_TextInput> {
         boxShadow: _focus.hasFocus ? [BoxShadow(color: colors.mentaSoft, spreadRadius: 4)] : const [],
       ),
       child: TextField(
+        key: widget.fieldKey,
         controller: widget.controller,
         focusNode: _focus,
         readOnly: widget.readOnly,
         keyboardType: widget.keyboard,
         maxLines: widget.maxLines,
-        style: TextStyle(fontFamily: 'NunitoSans', fontSize: 15.5, color: colors.ink),
+        style: TextStyle(fontFamily: 'Nunito', fontSize: 15.5, color: colors.ink),
         cursorColor: colors.focus,
-        decoration: _inputDecoration(colors, widget.hint),
+        decoration: _inputDecoration(colors, widget.hint, invalid: widget.invalid),
       ),
     );
   }
 }
 
-InputDecoration _inputDecoration(_ProfileColors colors, String? hint) {
+InputDecoration _inputDecoration(_ProfileColors colors, String? hint, {bool invalid = false}) {
   OutlineInputBorder border(Color color) {
     return OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: color, width: 1.5));
   }
 
+  final side = invalid ? colors.danger : colors.line;
   return InputDecoration(
     hintText: hint,
     isDense: true,
     filled: true,
     fillColor: colors.card,
-    hintStyle: TextStyle(fontFamily: 'NunitoSans', fontSize: 15.5, color: colors.muted.withValues(alpha: 0.7)),
+    hintStyle: TextStyle(fontFamily: 'Nunito', fontSize: 15.5, color: colors.muted.withValues(alpha: 0.7)),
     contentPadding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
-    border: border(colors.line),
-    enabledBorder: border(colors.line),
-    focusedBorder: border(colors.sage),
+    border: border(side),
+    enabledBorder: border(side),
+    focusedBorder: border(invalid ? colors.danger : colors.sage),
   );
 }
 
 class _Chips extends StatelessWidget {
-  const _Chips({required this.colors, required this.options, required this.selected, required this.onSelect});
+  const _Chips({required this.colors, required this.options, required this.selected, required this.onSelect, this.invalid = false});
 
   final _ProfileColors colors;
   final List<_Option> options;
   final String? selected;
   final ValueChanged<String> onSelect;
+  final bool invalid;
 
   @override
   Widget build(BuildContext context) {
-    return Wrap(
+    final chips = Wrap(
       spacing: 8,
       runSpacing: 8,
       children: [
         for (final option in options)
           _Chip(colors: colors, label: option.label, selected: option.value == selected, onTap: () => onSelect(option.value)),
       ],
+    );
+    if (!invalid) return chips;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: colors.danger, width: 1.5),
+      ),
+      child: chips,
     );
   }
 }
@@ -675,7 +836,7 @@ class _Chip extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
           child: Text(
             label,
-            style: TextStyle(fontFamily: 'NunitoSans', fontSize: 14, fontWeight: FontWeight.w600, color: selected ? colors.sageDark : colors.ink),
+            style: TextStyle(fontFamily: 'Nunito', fontSize: 14, fontWeight: FontWeight.w600, color: selected ? colors.sageDark : colors.ink),
           ),
         ),
       ),
@@ -705,23 +866,24 @@ class _Toggle extends StatelessWidget {
 }
 
 class _MenuField extends StatelessWidget {
-  const _MenuField({required this.colors, required this.value, required this.hint, required this.options, required this.onChanged});
+  const _MenuField({required this.colors, required this.value, required this.hint, required this.options, required this.onChanged, this.invalid = false});
 
   final _ProfileColors colors;
   final String? value;
   final String hint;
   final List<_Option> options;
   final ValueChanged<String?> onChanged;
+  final bool invalid;
 
   @override
   Widget build(BuildContext context) {
     return DropdownButtonFormField<String>(
       initialValue: value,
       isExpanded: true,
-      hint: Text(hint, style: TextStyle(fontFamily: 'NunitoSans', fontSize: 15.5, color: colors.muted.withValues(alpha: 0.7))),
-      decoration: _inputDecoration(colors, null),
+      hint: Text(hint, style: TextStyle(fontFamily: 'Nunito', fontSize: 15.5, color: colors.muted.withValues(alpha: 0.7))),
+      decoration: _inputDecoration(colors, null, invalid: invalid),
       dropdownColor: colors.card,
-      style: TextStyle(fontFamily: 'NunitoSans', fontSize: 15.5, color: colors.ink),
+      style: TextStyle(fontFamily: 'Nunito', fontSize: 15.5, color: colors.ink),
       items: [
         for (final option in options) DropdownMenuItem(value: option.value, child: Text(option.label)),
       ],
@@ -736,6 +898,10 @@ class _KidCard extends StatelessWidget {
     required this.lang,
     required this.index,
     required this.kid,
+    required this.nameKey,
+    required this.birthKey,
+    required this.nameInvalid,
+    required this.birthInvalid,
     required this.canRemove,
     required this.onChanged,
     required this.onRemove,
@@ -746,6 +912,10 @@ class _KidCard extends StatelessWidget {
   final AppLang lang;
   final int index;
   final _KidFields kid;
+  final Key nameKey;
+  final Key birthKey;
+  final bool nameInvalid;
+  final bool birthInvalid;
   final bool canRemove;
   final VoidCallback onChanged;
   final VoidCallback onRemove;
@@ -766,19 +936,27 @@ class _KidCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Text(ptKid(lang, index), style: TextStyle(fontFamily: 'Fredoka', fontWeight: FontWeight.w600, fontSize: 16, color: colors.sageDark)),
+              Text(ptKid(lang, index), style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w600, fontSize: 16, color: colors.sageDark)),
               const Spacer(),
               if (canRemove)
                 TextButton(
                   onPressed: onRemove,
-                  child: Text(pt(lang, 'remove'), style: TextStyle(fontFamily: 'NunitoSans', fontWeight: FontWeight.w700, fontSize: 13, color: colors.brown)),
+                  child: Text(pt(lang, 'remove'), style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, fontSize: 13, color: colors.brown)),
                 ),
             ],
           ),
-          _LabeledField(colors: colors, label: pt(lang, 'kidName'), child: _TextInput(colors: colors, controller: kid.name, hint: pt(lang, 'kidHint'))),
           _LabeledField(
+            key: nameKey,
+            colors: colors,
+            label: pt(lang, 'kidName'),
+            invalid: nameInvalid,
+            child: _TextInput(colors: colors, controller: kid.name, hint: pt(lang, 'kidHint'), fieldKey: const Key('setup-kid'), invalid: nameInvalid),
+          ),
+          _LabeledField(
+            key: birthKey,
             colors: colors,
             label: pt(lang, 'birth'),
+            invalid: birthInvalid,
             child: Row(
               children: [
                 Expanded(
@@ -787,6 +965,7 @@ class _KidCard extends StatelessWidget {
                     colors: colors,
                     value: kid.day?.toString(),
                     hint: pt(lang, 'day'),
+                    invalid: birthInvalid,
                     options: [for (var day = 1; day <= 31; day++) _Option('$day', '$day')],
                     onChanged: (value) {
                       kid.day = int.tryParse(value ?? '');
@@ -801,6 +980,7 @@ class _KidCard extends StatelessWidget {
                     colors: colors,
                     value: kid.month?.toString(),
                     hint: pt(lang, 'month'),
+                    invalid: birthInvalid,
                     options: [for (var month = 1; month <= 12; month++) _Option('$month', months[month - 1])],
                     onChanged: (value) {
                       kid.month = int.tryParse(value ?? '');
@@ -815,6 +995,7 @@ class _KidCard extends StatelessWidget {
                     colors: colors,
                     value: kid.year?.toString(),
                     hint: pt(lang, 'year'),
+                    invalid: birthInvalid,
                     options: [for (var y = year; y >= 2000; y--) _Option('$y', '$y')],
                     onChanged: (value) {
                       kid.year = int.tryParse(value ?? '');
@@ -929,7 +1110,7 @@ class _AddButton extends StatelessWidget {
         side: BorderSide(color: colors.brown, width: 1.5),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         padding: const EdgeInsets.all(13),
-        textStyle: const TextStyle(fontFamily: 'NunitoSans', fontWeight: FontWeight.w700, fontSize: 14.5),
+        textStyle: const TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, fontSize: 14.5),
       ),
       child: Text(label),
     );
@@ -941,6 +1122,7 @@ class _Nav extends StatelessWidget {
     required this.colors,
     required this.backLabel,
     required this.nextLabel,
+    required this.message,
     required this.showBack,
     required this.busy,
     required this.onBack,
@@ -950,6 +1132,7 @@ class _Nav extends StatelessWidget {
   final _ProfileColors colors;
   final String backLabel;
   final String nextLabel;
+  final String? message;
   final bool showBack;
   final bool busy;
   final VoidCallback onBack;
@@ -959,7 +1142,16 @@ class _Nav extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.fromLTRB(22, 14, 22, 16),
-      child: Row(
+      decoration: BoxDecoration(color: colors.bg, border: Border(top: BorderSide(color: colors.line))),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (message != null) ...[
+            Text(message!, style: TextStyle(color: colors.danger, fontWeight: FontWeight.w700, fontSize: 13.5, height: 1.35)),
+            const SizedBox(height: 10),
+          ],
+          Row(
         children: [
           if (showBack) ...[
             OutlinedButton(
@@ -969,7 +1161,7 @@ class _Nav extends StatelessWidget {
                 side: BorderSide(color: colors.line, width: 1.5),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
                 padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
-                textStyle: const TextStyle(fontFamily: 'Fredoka', fontWeight: FontWeight.w600, fontSize: 16),
+                textStyle: const TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w600, fontSize: 16),
               ),
               child: Text(backLabel),
             ),
@@ -991,12 +1183,14 @@ class _Nav extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(vertical: 15),
                     child: busy
                         ? const SizedBox(height: 20, child: Center(child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))))
-                        : Text(nextLabel, textAlign: TextAlign.center, style: const TextStyle(fontFamily: 'Fredoka', fontWeight: FontWeight.w600, fontSize: 16, color: Colors.white)),
+                        : Text(nextLabel, textAlign: TextAlign.center, style: const TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 16, color: Colors.white)),
                   ),
                 ),
               ),
             ),
           ),
+        ],
+      ),
         ],
       ),
     );
@@ -1025,7 +1219,7 @@ class _Done extends StatelessWidget {
             child: const Text('🎉', style: TextStyle(fontSize: 42, height: 1)),
           ),
           const SizedBox(height: 22),
-          Text(pt(lang, 'doneTitle'), textAlign: TextAlign.center, style: TextStyle(fontFamily: 'Fredoka', fontWeight: FontWeight.w600, fontSize: 26, color: colors.ink)),
+          Text(pt(lang, 'doneTitle'), textAlign: TextAlign.center, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w600, fontSize: 26, color: colors.ink)),
           const SizedBox(height: 10),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 280),
@@ -1045,7 +1239,7 @@ class _Done extends StatelessWidget {
                 borderRadius: BorderRadius.circular(15),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 15),
-                  child: Text(pt(lang, 'enterApp'), style: const TextStyle(fontFamily: 'Fredoka', fontWeight: FontWeight.w600, fontSize: 16, color: Colors.white)),
+                  child: Text(pt(lang, 'enterApp'), style: const TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w600, fontSize: 16, color: Colors.white)),
                 ),
               ),
             ),
@@ -1090,40 +1284,21 @@ class _ProfileColors {
   final Color danger;
 
   static const light = _ProfileColors(
-    bg: Color(0xFFF2EFE7),
-    card: Color(0xFFFCFBF7),
+    bg: Color(0xFFFAF8F5),
+    card: Color(0xFFFFFFFF),
     sage: Color(0xFF8CA598),
     sageDark: Color(0xFF6E8B7E),
     menta: Color(0xFFB3CFC4),
-    mentaSoft: Color(0xFFE4EEE8),
+    mentaSoft: Color(0xFFE7F2ED),
     brown: Color(0xFFA98E7B),
-    brownSoft: Color(0xFFEDE4DB),
-    ink: Color(0xFF3B403B),
-    muted: Color(0xFF6C726B),
-    line: Color(0xFFE2DDD1),
-    shadow: Color(0x296E8B7E),
-    focus: Color(0xFF5F7D70),
+    brownSoft: Color(0xFFE8E2D8),
+    ink: Color(0xFF1A1A1A),
+    muted: Color(0xFF6B6560),
+    line: Color(0x14000000),
+    shadow: Color(0x668CA598),
+    focus: Color(0xFF8CA598),
     danger: Color(0xFFB3261E),
   );
 
-  static const dark = _ProfileColors(
-    bg: Color(0xFF20241F),
-    card: Color(0xFF282D26),
-    sage: Color(0xFF8CA598),
-    sageDark: Color(0xFFB3CFC4),
-    menta: Color(0xFFB3CFC4),
-    mentaSoft: Color(0xFF2E3A33),
-    brown: Color(0xFFA98E7B),
-    brownSoft: Color(0xFF33302A),
-    ink: Color(0xFFEDEBE2),
-    muted: Color(0xFFAAB0A5),
-    line: Color(0xFF3A3F37),
-    shadow: Color(0x66000000),
-    focus: Color(0xFF8CA598),
-    danger: Color(0xFFFFB4AB),
-  );
-
-  static _ProfileColors of(BuildContext context) {
-    return MediaQuery.platformBrightnessOf(context) == Brightness.dark ? dark : light;
-  }
+  static _ProfileColors of(BuildContext context) => light;
 }

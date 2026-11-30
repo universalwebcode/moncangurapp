@@ -257,6 +257,7 @@ class _RoleStep extends StatelessWidget {
                 _RoleCard(
                   colors: colors,
                   emoji: '👨‍👩‍👧',
+                  image: 'assets/images/ilustracions/soc_familia.jpg',
                   title: state.tr('entryParent'),
                   subtitle: state.tr('entryParentSub'),
                   onTap: onParent,
@@ -264,6 +265,7 @@ class _RoleStep extends StatelessWidget {
                 _RoleCard(
                   colors: colors,
                   emoji: '🦘',
+                  image: 'assets/images/ilustracions/soc_cangur.jpg',
                   title: state.tr('entryCangur'),
                   subtitle: state.tr('entryCangurSub'),
                   onTap: onCangur,
@@ -315,7 +317,7 @@ class _LoginStep extends StatelessWidget {
         SizedBox(height: MediaQuery.sizeOf(context).height * 0.02),
         _Brand(
           colors: colors,
-          mark: _EmojiMark(colors: colors, emoji: '👋'),
+          mark: _EmojiMark(colors: colors, emoji: '👋', image: 'assets/images/ilustracions/benvinguda.jpg'),
           title: state.tr('entryHello'),
           subtitle: state.tr('entryHelloSub'),
         ),
@@ -415,7 +417,7 @@ class _RegisterStep extends StatelessWidget {
         SizedBox(height: MediaQuery.sizeOf(context).height * 0.02),
         _Brand(
           colors: colors,
-          mark: _EmojiMark(colors: colors, emoji: '✨'),
+          mark: _EmojiMark(colors: colors, emoji: '✨', image: 'assets/images/ilustracions/benvinguda.jpg'),
           title: state.tr('createYours'),
           subtitle: state.tr('entryCreateSub'),
         ),
@@ -759,10 +761,11 @@ class _LogoMark extends StatelessWidget {
 }
 
 class _EmojiMark extends StatelessWidget {
-  const _EmojiMark({required this.colors, required this.emoji});
+  const _EmojiMark({required this.colors, required this.emoji, this.image});
 
   final _Palette colors;
   final String emoji;
+  final String? image;
 
   @override
   Widget build(BuildContext context) {
@@ -770,17 +773,19 @@ class _EmojiMark extends StatelessWidget {
       width: 70,
       height: 70,
       alignment: Alignment.center,
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(color: colors.menta, borderRadius: BorderRadius.circular(22)),
-      child: Text(emoji, style: const TextStyle(fontSize: 36, height: 1)),
+      child: image == null ? Text(emoji, style: const TextStyle(fontSize: 36, height: 1)) : Image.asset(image!, fit: BoxFit.cover),
     );
   }
 }
 
 class _RoleCard extends StatefulWidget {
-  const _RoleCard({required this.colors, required this.emoji, required this.title, required this.subtitle, required this.onTap});
+  const _RoleCard({required this.colors, required this.emoji, required this.title, required this.subtitle, required this.onTap, this.image});
 
   final _Palette colors;
   final String emoji;
+  final String? image;
   final String title;
   final String subtitle;
   final VoidCallback onTap;
@@ -822,8 +827,11 @@ class _RoleCardState extends State<_RoleCard> {
                       width: 56,
                       height: 56,
                       alignment: Alignment.center,
+                      clipBehavior: Clip.antiAlias,
                       decoration: BoxDecoration(color: colors.menta15, borderRadius: BorderRadius.circular(17)),
-                      child: Text(widget.emoji, style: const TextStyle(fontSize: 28, height: 1)),
+                      child: widget.image == null
+                          ? Text(widget.emoji, style: const TextStyle(fontSize: 28, height: 1))
+                          : Image.asset(widget.image!, fit: BoxFit.cover),
                     ),
                     const SizedBox(width: 16),
                     Expanded(
@@ -875,6 +883,7 @@ class _Field extends StatefulWidget {
 
 class _FieldState extends State<_Field> {
   final _focus = FocusNode();
+  var _visible = false;
 
   @override
   void initState() {
@@ -916,7 +925,7 @@ class _FieldState extends State<_Field> {
             child: TextField(
               controller: widget.controller,
               focusNode: _focus,
-              obscureText: widget.obscure,
+              obscureText: widget.obscure && !_visible,
               keyboardType: widget.keyboard,
               textInputAction: widget.onSubmitted == null ? TextInputAction.next : TextInputAction.done,
               onSubmitted: widget.onSubmitted,
@@ -934,6 +943,12 @@ class _FieldState extends State<_Field> {
                 border: border(colors.line),
                 enabledBorder: border(colors.line),
                 focusedBorder: border(colors.menta),
+                suffixIcon: widget.obscure
+                    ? IconButton(
+                        onPressed: () => setState(() => _visible = !_visible),
+                        icon: Icon(_visible ? Icons.visibility_off_outlined : Icons.visibility_outlined, color: colors.text2, size: 20),
+                      )
+                    : null,
               ),
             ),
           ),
@@ -1207,24 +1222,7 @@ class _Palette {
     shadowBlur: 16,
   );
 
-  static const dark = _Palette(
-    bg: Color(0xFF181511),
-    card: Color(0xFF221F1B),
-    menta: Color(0xFFB3CFC4),
-    mentaD: Color(0xFF8CA598),
-    menta15: Color(0x1FB3CFC4),
-    brun: Color(0xFFA98E7B),
-    ink: Color(0xFFF7F3EE),
-    text: Color(0xFFCFC9C0),
-    text2: Color(0xFFA49D93),
-    line: Color(0x1AFFFFFF),
-    shadow: Color(0x66000000),
-    shadowBlur: 18,
-  );
-
-  static _Palette of(BuildContext context) {
-    return MediaQuery.platformBrightnessOf(context) == Brightness.dark ? dark : light;
-  }
+  static _Palette of(BuildContext context) => light;
 }
 
 TextStyle _title20(_Palette colors) {
@@ -1242,6 +1240,7 @@ class _ForgotScreenState extends State<ForgotScreen> {
   final _email = TextEditingController();
   String? _message;
   bool _ok = false;
+  bool _busy = false;
 
   @override
   void dispose() {
@@ -1250,10 +1249,13 @@ class _ForgotScreenState extends State<ForgotScreen> {
   }
 
   Future<void> _submit() async {
+    if (_busy) return;
     final state = AppScope.of(context);
+    setState(() => _busy = true);
     final error = await state.resetPassword(_email.text);
     if (!mounted) return;
     setState(() {
+      _busy = false;
       _ok = error == null;
       _message = error ?? state.tr('recoverSent');
     });
@@ -1262,45 +1264,76 @@ class _ForgotScreenState extends State<ForgotScreen> {
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
-    return Scaffold(
-      body: SafeArea(
-        child: PageWidth(
-          child: ListView(
-            padding: const EdgeInsets.all(20),
-            children: [
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.arrow_back),
-                  label: Text(state.tr('back')),
-                ),
-              ),
-              Text(state.tr('recover'), style: const TextStyle(fontFamily: 'CyGroteskKey', fontSize: 30)),
-              const SizedBox(height: 8),
-              Text(state.tr('recoverHint'), style: const TextStyle(color: AppColors.textSecondary, height: 1.4)),
-              const SizedBox(height: 16),
-              SurfaceCard(
+    final colors = _Palette.of(context);
+    return Theme(
+      data: Theme.of(context).copyWith(
+        textTheme: Theme.of(context).textTheme.apply(fontFamily: 'Nunito', bodyColor: colors.text, displayColor: colors.ink),
+        splashColor: colors.menta15,
+        highlightColor: colors.menta15,
+      ),
+      child: Scaffold(
+        backgroundColor: colors.bg,
+        body: SafeArea(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
                 child: Column(
                   children: [
-                    TextField(controller: _email, decoration: InputDecoration(labelText: state.tr('email'))),
-                    if (_message != null) ...[
-                      const SizedBox(height: 12),
-                      Text(
-                        _message!,
-                        style: TextStyle(
-                          color: _ok ? AppColors.success : AppColors.danger,
-                          fontWeight: FontWeight.w700,
-                          height: 1.35,
+                    _BackBar(
+                      colors: colors,
+                      label: state.tr('entryBack'),
+                      onPressed: () => Navigator.pop(context),
+                      trailing: _LangPills(colors: colors, lang: state.lang, onLang: state.setLang),
+                    ),
+                    SizedBox(height: MediaQuery.sizeOf(context).height * 0.02),
+                    _Brand(
+                      colors: colors,
+                      mark: _LogoMark(colors: colors),
+                      title: state.tr('recover'),
+                      subtitle: state.tr('recoverHint'),
+                    ),
+                    Expanded(
+                      child: _CenteredScroll(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _Field(
+                              colors: colors,
+                              label: state.tr('entryEmail'),
+                              hint: state.tr('entryEmailHint'),
+                              controller: _email,
+                              keyboard: TextInputType.emailAddress,
+                              onSubmitted: (_) => _submit(),
+                            ),
+                            if (_message != null) ...[
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: Text(
+                                  _message!,
+                                  style: TextStyle(
+                                    color: _ok ? colors.mentaD : AppColors.danger,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13.5,
+                                    height: 1.35,
+                                  ),
+                                ),
+                              ),
+                            ],
+                            _PrimaryButton(colors: colors, label: state.tr('recover'), busy: _busy, onPressed: _submit),
+                            const SizedBox(height: 20),
+                            Center(child: _Link(colors: colors, text: state.tr('recoverLogin'), size: 13.5, weight: FontWeight.w800, onTap: () => Navigator.pop(context))),
+                            const SizedBox(height: 26),
+                          ],
                         ),
                       ),
-                    ],
-                    const SizedBox(height: 14),
-                    FilledButton(onPressed: _submit, child: Text(state.tr('recover'))),
+                    ),
                   ],
                 ),
               ),
-            ],
+            ),
           ),
         ),
       ),

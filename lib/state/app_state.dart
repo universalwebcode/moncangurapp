@@ -1,10 +1,15 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
 import '../domain/availability.dart';
 import '../domain/pricing.dart';
 import '../l10n/app_copy.dart';
+import '../l10n/notice_copy.dart';
 import '../models/models.dart';
 import '../services/account_gateway.dart';
+import '../services/push_notifications.dart';
 
 class AppState extends ChangeNotifier {
   AppState({this.accounts}) {
@@ -14,12 +19,21 @@ class AppState extends ChangeNotifier {
   final AccountGateway? accounts;
 
   AppLang lang = AppLang.ca;
+  Brightness? themeOverride;
   AppUser? user;
   final List<AppUser> users = [];
   final List<ServiceOffer> services = [];
   final List<CangurProfile> canguros = [];
   final List<Booking> bookings = [];
+  List<Booking> slotHolds = [];
   final Map<String, ChatPreview> chatPreviews = {};
+  final Map<String, String> _seenChatKeys = {};
+  StreamSubscription<Map<String, ChatPreview>>? _chatPreviewsSub;
+  final List<AppNotice> notices = [];
+  final Set<String> _keptNotices = {};
+  final Set<String> _pendingNotices = {};
+  StreamSubscription<List<AppNotice>>? _noticeSub;
+  int _noticeSeq = 0;
   final Map<String, List<ChatMessage>> messagesByChat = {};
   final List<Review> reviews = [];
   final List<QuoteRequest> quotes = [];
@@ -29,6 +43,11 @@ class AppState extends ChangeNotifier {
 
   void setLang(AppLang value) {
     lang = value;
+    notifyListeners();
+  }
+
+  void setDarkMode(bool dark) {
+    themeOverride = dark ? Brightness.dark : Brightness.light;
     notifyListeners();
   }
 
@@ -67,6 +86,7 @@ class AppState extends ChangeNotifier {
       banner = null;
       notifyListeners();
       await refreshBookings();
+      await registerPush();
       return account;
     } on AccountFailure catch (error) {
       flash(tr(error.code));
@@ -172,6 +192,15 @@ class AppState extends ChangeNotifier {
     if (gateway == null || account == null) return;
     try {
       final remote = await gateway.loadReservas(userId: account.id, role: account.role);
+      if (account.role == UserRole.cangur) {
+        try {
+          final open = await gateway.loadOpenUrgent(account.id);
+          final known = remote.map((booking) => booking.id).toSet();
+          remote.addAll(open.where((booking) => !known.contains(booking.id)));
+        } on AccountFailure {
+          // Assigned bookings still show if the open-request query fails.
+        }
+      }
       bookings
         ..clear()
         ..addAll(remote);
@@ -187,10 +216,228 @@ class AppState extends ChangeNotifier {
     if (gateway == null || account == null) return;
     try {
       final remote = await gateway.loadChatPreviews(userId: account.id, role: account.role);
-      chatPreviews
-        ..clear()
-        ..addAll(remote);
+      replaceChatPreviews(remote);
+    } on AccountFailure {
+      return;
+    }
+  }
+
+  void listenChatPreviews() {
+    final gateway = accounts;
+    final account = user;
+    if (gateway == null || account == null || _chatPreviewsSub != null) return;
+    final userId = account.id;
+    _chatPreviewsSub = gateway.watchChatPreviews(userId: userId, role: account.role).listen((remote) {
+      if (user?.id != userId) return;
+      replaceChatPreviews(remote);
+    }, onError: (_) {});
+  }
+
+  @visibleForTesting
+  void replaceChatPreviews(Map<String, ChatPreview> remote) {
+    final mine = user?.id ?? '';
+    chatPreviews
+      ..clear()
+      ..addAll(remote);
+    if (mine.isNotEmpty) {
+      for (final entry in remote.entries) {
+        final seenKey = _seenChatKeys[entry.key];
+        if (seenKey == null) continue;
+        if (seenKey != _chatSeenKey(entry.value)) {
+          _seenChatKeys.remove(entry.key);
+          continue;
+        }
+        if (entry.value.vistoPor.contains(mine)) continue;
+        chatPreviews[entry.key] = ChatPreview(
+          reservaId: entry.value.reservaId,
+          chatId: entry.value.chatId,
+          ultimoMensaje: entry.value.ultimoMensaje,
+          ultimoMensajeFecha: entry.value.ultimoMensajeFecha,
+          vistoPor: [...entry.value.vistoPor, mine],
+        );
+      }
+    }
+    notifyListeners();
+  }
+
+  String _chatSeenKey(ChatPreview? preview) {
+    final at = preview?.ultimoMensajeFecha?.toUtc().millisecondsSinceEpoch ?? 0;
+    return '$at|${preview?.ultimoMensaje ?? ''}';
+  }
+
+  int pendingSupportCount() {
+    final mine = user?.id ?? '';
+    if (mine.isEmpty) return 0;
+    var count = 0;
+    for (final preview in chatPreviews.values) {
+      if (preview.reservaId.startsWith('atencio-') && preview.pendingFor(mine)) count++;
+    }
+    return count;
+  }
+
+  int unreadChatCount({bool? support}) {
+    final mine = user?.id ?? '';
+    if (mine.isEmpty) return 0;
+    var count = 0;
+    for (final preview in chatPreviews.values) {
+      final supportChat = preview.reservaId.startsWith('atencio-') || preview.reservaId.startsWith('equip-');
+      if (support != null && supportChat != support) continue;
+      if (preview.pendingFor(mine)) count++;
+    }
+    return count;
+  }
+
+  Future<void> registerPush() {
+    if (accounts == null) return Future.value();
+    return registerDevicePush(savePushToken);
+  }
+
+  Future<void> savePushToken(String token) async {
+    final gateway = accounts;
+    if (gateway == null || token.isEmpty) return;
+    try {
+      await gateway.savePushToken(token);
+    } on AccountFailure {
+      return;
+    }
+  }
+
+  void listenNotices() {
+    final gateway = accounts;
+    final account = user;
+    if (gateway == null || account == null || _noticeSub != null) return;
+    final userId = account.id;
+    _noticeSub = gateway.watchNotices(userId).listen((remote) {
+      if (user?.id != userId) return;
+      final remoteIds = remote.map((notice) => notice.id).toSet();
+      notices.removeWhere((notice) => notice.userId == userId && !_keptNotices.contains(notice.id) && !_pendingNotices.contains(notice.id) && !remoteIds.contains(notice.id));
+      for (final notice in remote) {
+        _keptNotices.remove(notice.id);
+        _pendingNotices.remove(notice.id);
+        final index = notices.indexWhere((item) => item.id == notice.id);
+        if (index >= 0) {
+          notices[index] = notice;
+        } else {
+          notices.add(notice);
+        }
+      }
+      notices.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       notifyListeners();
+    }, onError: (_) {
+      _noticeSub?.cancel();
+      _noticeSub = null;
+    });
+  }
+
+  int unreadNoticeCount() {
+    final mine = user?.id ?? '';
+    if (mine.isEmpty) return 0;
+    return notices.where((notice) => notice.userId == mine && !notice.leida && !notice.cerrada).length;
+  }
+
+  List<AppNotice> noticesForCurrent() {
+    final mine = user?.id ?? '';
+    final items = [for (final notice in notices) if (notice.userId == mine && !notice.cerrada) notice];
+    items.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return items;
+  }
+
+  Future<void> markNoticeRead(AppNotice notice) async {
+    if (notice.leida) return;
+    notice.leida = true;
+    notifyListeners();
+    final gateway = accounts;
+    if (gateway == null) return;
+    try {
+      await gateway.markNoticeRead(notice.id);
+    } on AccountFailure {
+      return;
+    }
+  }
+
+  Future<void> markAllNoticesRead() async {
+    final mine = user?.id ?? '';
+    final pending = [for (final notice in notices) if (notice.userId == mine && !notice.leida && !notice.cerrada) notice];
+    for (final notice in pending) {
+      notice.leida = true;
+    }
+    notifyListeners();
+    final gateway = accounts;
+    if (gateway == null) return;
+    for (final notice in pending) {
+      try {
+        await gateway.markNoticeRead(notice.id);
+      } on AccountFailure {
+        return;
+      }
+    }
+  }
+
+  Future<String?> finishService(Booking booking) async {
+    if (booking.estado == 'finalizada') return null;
+    final previous = booking.estado;
+    booking.estado = 'finalizada';
+    notifyListeners();
+    final gateway = accounts;
+    if (gateway != null) {
+      try {
+        await gateway.updateReservaEstado(id: booking.id, estado: 'finalizada');
+      } on AccountFailure catch (error) {
+        booking.estado = previous;
+        notifyListeners();
+        return error.code;
+      }
+    }
+    final familyName = booking.padreNombre.trim();
+    final carerName = (booking.canguroNombre ?? '').trim();
+    final items = <AppNotice>[];
+    final carerId = booking.canguroId ?? '';
+    if (carerId.isNotEmpty) {
+      items.add(_notice(userId: carerId, tipo: 'rateService', reservaId: booking.id, datos: {'name': familyName}));
+    }
+    if (booking.padreId.isNotEmpty) {
+      items.add(_notice(userId: booking.padreId, tipo: 'rateCarer', reservaId: booking.id, datos: {'name': carerName}));
+    }
+    await _publish(items);
+    return null;
+  }
+
+  Future<String?> reportExtraHours(Booking booking, int minutes) async {
+    if (minutes <= 0) return null;
+    final account = user;
+    if (account == null) return 'mustSignIn';
+    final admins = await _adminIds();
+    await _publish([
+      for (final id in admins)
+        _notice(
+          userId: id,
+          tipo: 'extraHours',
+          reservaId: booking.id,
+          datos: {'name': account.nombre.trim(), 'minutes': '$minutes'},
+        ),
+    ]);
+    return null;
+  }
+
+  Future<void> markChatSeen(String reservaId) async {
+    final account = user;
+    if (account == null || reservaId.isEmpty) return;
+    final current = chatPreviews[reservaId];
+    _seenChatKeys[reservaId] = _chatSeenKey(current);
+    if (current != null && !current.vistoPor.contains(account.id)) {
+      chatPreviews[reservaId] = ChatPreview(
+        reservaId: current.reservaId,
+        chatId: current.chatId,
+        ultimoMensaje: current.ultimoMensaje,
+        ultimoMensajeFecha: current.ultimoMensajeFecha,
+        vistoPor: [...current.vistoPor, account.id],
+      );
+      notifyListeners();
+    }
+    final gateway = accounts;
+    if (gateway == null) return;
+    try {
+      await gateway.markChatSeen(chatId: current?.chatId ?? reservaId, userId: account.id);
     } on AccountFailure {
       return;
     }
@@ -198,6 +445,19 @@ class AppState extends ChangeNotifier {
 
   List<ChatMessage> messagesFor(String reservaId) {
     return messagesByChat[reservaId] ?? const [];
+  }
+
+  Future<AppUser?> familyAccount(String id) async {
+    for (final account in users) {
+      if (account.id == id) return account;
+    }
+    final gateway = accounts;
+    if (gateway == null || id.isEmpty) return null;
+    try {
+      return await gateway.loadUser(id);
+    } on AccountFailure {
+      return null;
+    }
   }
 
   Future<String> openChat(Booking booking) async {
@@ -213,11 +473,13 @@ class AppState extends ChangeNotifier {
         userId: account.id,
       );
       final current = chatPreviews[booking.id];
+      final seen = <String>{...?current?.vistoPor, account.id};
       chatPreviews[booking.id] = ChatPreview(
         reservaId: booking.id,
         chatId: chatId,
         ultimoMensaje: current?.ultimoMensaje ?? '',
         ultimoMensajeFecha: current?.ultimoMensajeFecha,
+        vistoPor: seen.toList(),
       );
       notifyListeners();
       return chatId;
@@ -235,41 +497,77 @@ class AppState extends ChangeNotifier {
     required String reservaId,
     required String texto,
     String imageUrl = '',
+    Uint8List? fileBytes,
+    String contentType = '',
+    String fileName = '',
   }) async {
     final account = user;
     if (account == null) return 'mustSignIn';
     final text = texto.trim();
-    final photo = imageUrl.trim();
-    if (text.isEmpty && photo.isEmpty) return null;
+    final bytes = fileBytes;
+    var photo = imageUrl.trim();
+    if (text.isEmpty && photo.isEmpty && (bytes == null || bytes.isEmpty)) return null;
     final gateway = accounts;
+    var tipo = photo.isNotEmpty ? 'image' : 'text';
     if (gateway == null) {
-      final list = messagesByChat.putIfAbsent(reservaId, () => []);
-      list.add(
-        ChatMessage(
-          id: 'm${list.length + 1}',
-          remitenteId: account.id,
-          fecha: DateTime.now(),
-          texto: text,
-          imageUrl: photo,
-          tipo: photo.isNotEmpty ? 'image' : 'text',
-          vistoPor: [account.id],
-        ),
-      );
-      chatPreviews[reservaId] = ChatPreview(
-        reservaId: reservaId,
-        chatId: chatId,
-        ultimoMensaje: text.isNotEmpty ? text : '📷',
-        ultimoMensajeFecha: DateTime.now(),
-      );
-      notifyListeners();
+      if (bytes != null && bytes.isNotEmpty) {
+        final pdf = contentType == 'application/pdf';
+        photo = pdf ? 'data:application/pdf;base64,${base64Encode(bytes)}' : 'data:image/jpeg;base64,${base64Encode(bytes)}';
+        tipo = pdf ? 'file' : 'image';
+      }
+      _rememberMessage(reservaId: reservaId, chatId: chatId, remitenteId: account.id, texto: text.isNotEmpty ? text : fileName, imageUrl: photo, tipo: tipo);
+      await _notifyMessage(chatId: chatId, reservaId: reservaId, sender: account, text: text.isNotEmpty ? text : fileName, contentType: contentType);
       return null;
     }
     try {
-      await gateway.sendChatMessage(chatId: chatId, remitenteId: account.id, texto: text, imageUrl: photo);
+      photo = await gateway.sendChatMessage(
+        chatId: chatId,
+        remitenteId: account.id,
+        texto: text,
+        imageUrl: photo,
+        fileBytes: bytes,
+        contentType: contentType,
+        fileName: fileName,
+      );
+      if (bytes != null && bytes.isNotEmpty) tipo = contentType == 'application/pdf' ? 'file' : 'image';
+      _rememberMessage(reservaId: reservaId, chatId: chatId, remitenteId: account.id, texto: text.isNotEmpty ? text : fileName, imageUrl: photo, tipo: tipo);
+      await _notifyMessage(chatId: chatId, reservaId: reservaId, sender: account, text: text.isNotEmpty ? text : fileName, contentType: contentType);
       return null;
     } on AccountFailure catch (error) {
       return error.code;
+    } catch (_) {
+      return 'networkError';
     }
+  }
+
+  void _rememberMessage({
+    required String reservaId,
+    required String chatId,
+    required String remitenteId,
+    required String texto,
+    required String imageUrl,
+    required String tipo,
+  }) {
+    final list = messagesByChat.putIfAbsent(reservaId, () => []);
+    list.add(
+      ChatMessage(
+        id: 'm${list.length + 1}',
+        remitenteId: remitenteId,
+        fecha: DateTime.now(),
+        texto: texto,
+        imageUrl: imageUrl,
+        tipo: tipo,
+        vistoPor: [remitenteId],
+      ),
+    );
+    chatPreviews[reservaId] = ChatPreview(
+      reservaId: reservaId,
+      chatId: chatId,
+      ultimoMensaje: texto.isNotEmpty ? texto : (tipo == 'file' ? 'PDF' : '📷'),
+      ultimoMensajeFecha: DateTime.now(),
+      vistoPor: [remitenteId],
+    );
+    notifyListeners();
   }
 
   Future<void> refreshCanguros() async {
@@ -287,7 +585,28 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  Future<void> refreshFamilies() async {
+    final gateway = accounts;
+    if (gateway == null) return;
+    try {
+      final remote = await gateway.loadFathers();
+      users.removeWhere((account) => account.role == UserRole.father);
+      users.addAll(remote);
+      notifyListeners();
+    } on AccountFailure {
+      return;
+    }
+  }
+
   void signOut() {
+    _chatPreviewsSub?.cancel();
+    _chatPreviewsSub = null;
+    _noticeSub?.cancel();
+    _noticeSub = null;
+    _seenChatKeys.clear();
+    notices.clear();
+    _keptNotices.clear();
+    _pendingNotices.clear();
     user = null;
     banner = null;
     notifyListeners();
@@ -361,6 +680,11 @@ class AppState extends ChangeNotifier {
     if (hours == null) return null;
     final price = Pricing.quote(service: service, children: children, hours: hours);
     final amount = total ?? price.total;
+    await refreshSlotHolds();
+    if (cangur.userId.isNotEmpty &&
+        cangurSlotTaken(cangurId: cangur.userId, date: date, start: start, end: end)) {
+      throw AccountFailure('slotTaken');
+    }
     String? remoteId;
     final gateway = accounts;
     if (gateway != null) {
@@ -381,7 +705,7 @@ class AppState extends ChangeNotifier {
         notas: notes,
       );
     }
-    return createBooking(
+    final booking = createBooking(
       id: remoteId,
       service: service,
       date: date,
@@ -394,6 +718,7 @@ class AppState extends ChangeNotifier {
       caregiverNames: caregiverNames,
       notes: notes,
     );
+    return booking;
   }
 
   Booking? createBooking({
@@ -437,6 +762,126 @@ class AppState extends ChangeNotifier {
     return booking;
   }
 
+  Future<Booking?> placeUrgentReserva({
+    required ServiceOffer service,
+    required DateTime date,
+    required String start,
+    required String end,
+    required int children,
+    required String address,
+    required List<CangurProfile> carers,
+    required double total,
+    int durationMinutes = 0,
+    String notes = '',
+  }) async {
+    final account = user;
+    if (account == null) return null;
+    final parsed = hoursBetween(start, end);
+    final hours = parsed != null && parsed >= 2
+        ? parsed
+        : (durationMinutes >= 120 ? durationMinutes / 60 : null);
+    if (hours == null) return null;
+    final offered = <String>[];
+    final seen = <String>{};
+    for (final profile in carers) {
+      final id = profile.userId.trim();
+      if (id.isEmpty || !seen.add(id)) continue;
+      offered.add(id);
+    }
+    if (offered.isEmpty) throw const AccountFailure('noUrgentCarer');
+    String? remoteId;
+    final gateway = accounts;
+    if (gateway != null) {
+      remoteId = await gateway.saveReserva(
+        padreId: account.id,
+        padreNombre: account.nombre,
+        tipoServicio: service.tipoServicio,
+        fecha: date,
+        horaInicio: start,
+        horaFin: end,
+        numeroNinos: children,
+        direccion: address,
+        canguroId: '',
+        canguroNombre: '',
+        total: total,
+        servicioId: service.id,
+        duracionHoras: hours,
+        notas: notes,
+        candidatas: offered,
+      );
+    }
+    final booking = Booking(
+      id: remoteId ?? 'r${bookings.length + 1}',
+      padreId: account.id,
+      padreNombre: account.nombre,
+      tipoServicio: service.tipoServicio,
+      fecha: DateTime(date.year, date.month, date.day),
+      horaInicio: start,
+      horaFin: end,
+      numeroNinos: children,
+      direccionServicio: address.trim(),
+      estado: 'pendiente',
+      estadoPago: 'pendiente',
+      notas: notes,
+      total: total,
+      candidatas: offered,
+    );
+    bookings.insert(0, booking);
+    notifyListeners();
+    await _notifyUrgentRequest(booking);
+    return booking;
+  }
+
+  Future<void> refreshSlotHolds() async {
+    final gateway = accounts;
+    if (gateway == null) {
+      slotHolds = List.of(bookings);
+      notifyListeners();
+      return;
+    }
+    final ids = canguros.map((profile) => profile.userId).toList();
+    slotHolds = await gateway.loadBookingsForCanguros(ids);
+    notifyListeners();
+  }
+
+  bool cangurSlotTaken({
+    required String cangurId,
+    required DateTime date,
+    required String start,
+    required String end,
+    String? exceptId,
+  }) {
+    return cangurBusy(
+      cangurId: cangurId,
+      date: date,
+      start: start,
+      end: end,
+      bookings: [...bookings, ...slotHolds],
+      exceptId: exceptId,
+    );
+  }
+
+  /// Null when this booking can still be paid. Otherwise a copy key.
+  Future<String?> paymentSlotBlock(Booking booking) async {
+    final carerId = booking.canguroId;
+    if (carerId == null || carerId.isEmpty || booking.horaInicio.isEmpty || booking.horaFin.isEmpty) return null;
+    try {
+      await refreshSlotHolds();
+    } on AccountFailure catch (error) {
+      return error.code;
+    }
+    if (cangurSlotTaken(
+      cangurId: carerId,
+      date: booking.fecha,
+      start: booking.horaInicio,
+      end: booking.horaFin,
+      exceptId: booking.id,
+    )) {
+      return 'slotTaken';
+    }
+    return null;
+  }
+
   void setPayment(String bookingId, bool success) {
     final booking = _booking(bookingId);
     if (booking == null) {
@@ -444,10 +889,30 @@ class AppState extends ChangeNotifier {
       return;
     }
     booking.estadoPago = success ? 'pagada' : 'fallido';
+    if (success) booking.estado = 'confirmada';
     notifyListeners();
   }
 
-  QuoteRequest? submitQuote({required String tipo, required String resumen}) {
+  /// The bank already sent the browser back through the success page.
+  /// Save that result now, without waiting for a later notice.
+  Future<String?> confirmPaid(String bookingId) async {
+    final booking = _booking(bookingId);
+    if (booking == null) return 'bookingNotFound';
+    final alreadyPaid = booking.estadoPago == 'pagada' || booking.estadoPago == 'pagado';
+    setPayment(bookingId, true);
+    final gateway = accounts;
+    if (gateway != null) {
+      try {
+        await gateway.markReservaPagada(id: bookingId);
+      } on AccountFailure catch (error) {
+        return error.code;
+      }
+    }
+    if (!alreadyPaid && booking.tipoServicio == 'ocasional') await _notifyDirectBooking(booking);
+    return null;
+  }
+
+  Future<QuoteRequest?> submitQuote({required String tipo, required String resumen}) async {
     final account = user;
     if (account == null) {
       flash(tr('mustSignIn'));
@@ -477,6 +942,7 @@ class AppState extends ChangeNotifier {
     );
     bookings.insert(0, booking);
     notifyListeners();
+    await _notifyAdmins(tipo: 'quoteRequest', reservaId: booking.id, datos: {'name': account.nombre});
     return quote;
   }
 
@@ -548,10 +1014,32 @@ class AppState extends ChangeNotifier {
       ),
     );
     notifyListeners();
+    await _notifyAdmins(tipo: 'quoteRequest', reservaId: remoteId ?? bookings.first.id, datos: {'name': account.nombre});
     return true;
   }
 
+  Future<String?> markQuoteAnswered(Booking booking) async {
+    if (booking.estado != 'presupuesto') return null;
+    final previous = booking.estado;
+    booking.estado = 'respondida';
+    notifyListeners();
+    final gateway = accounts;
+    if (gateway == null) return null;
+    try {
+      await gateway.updateReservaEstado(id: booking.id, estado: 'respondida');
+      return null;
+    } on AccountFailure catch (error) {
+      booking.estado = previous;
+      notifyListeners();
+      return error.code;
+    }
+  }
+
   Future<String?> respondToBooking(Booking booking, {required bool accept}) async {
+    final assigned = booking.canguroId != null && booking.canguroId!.isNotEmpty;
+    final openUrgent = booking.tipoServicio == 'emergencia' && booking.estado == 'pendiente' && !assigned;
+    if (openUrgent) return accept ? _acceptUrgent(booking) : _declineUrgent(booking);
+    if (accept && booking.tipoServicio == 'emergencia' && assigned && booking.canguroId != user?.id) return 'alreadyTaken';
     final previous = booking.estado;
     booking.estado = accept ? 'confirmada' : 'denegada';
     notifyListeners();
@@ -565,6 +1053,52 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       return error.code;
     }
+  }
+
+  Future<String?> _acceptUrgent(Booking booking) async {
+    final account = user;
+    if (account == null) return 'mustSignIn';
+    final gateway = accounts;
+    if (gateway != null) {
+      try {
+        final won = await gateway.acceptUrgentReserva(id: booking.id, canguroId: account.id, canguroNombre: account.nombre);
+        if (!won) return 'alreadyTaken';
+      } on AccountFailure catch (error) {
+        return error.code;
+      }
+    } else if (booking.estado != 'pendiente' || (booking.canguroId != null && booking.canguroId!.isNotEmpty)) {
+      return 'alreadyTaken';
+    }
+    booking.estado = 'confirmada';
+    booking.canguroId = account.id;
+    booking.canguroNombre = account.nombre;
+    notifyListeners();
+    await _closeUrgent(booking.id);
+    final full = account.nombre.trim();
+    final name = full.split(' ').first;
+    final accepted = <AppNotice>[
+      if (booking.padreId.isNotEmpty) _notice(userId: booking.padreId, tipo: 'urgentAccepted', reservaId: booking.id, datos: {'name': name}),
+    ];
+    final admins = await _adminIds();
+    accepted.addAll([for (final id in admins) _notice(userId: id, tipo: 'urgentAcceptedAdmin', reservaId: booking.id, datos: {'name': name})]);
+    await _publish(accepted);
+    return null;
+  }
+
+  Future<String?> _declineUrgent(Booking booking) async {
+    final account = user;
+    if (account == null) return 'mustSignIn';
+    final gateway = accounts;
+    if (gateway != null) {
+      try {
+        await gateway.declineUrgentReserva(id: booking.id, canguroId: account.id);
+      } on AccountFailure catch (error) {
+        return error.code;
+      }
+    }
+    booking.candidatas = [for (final id in booking.candidatas) if (id != account.id) id];
+    notifyListeners();
+    return null;
   }
 
   void assignCangur(String bookingId, String canguroId) {
@@ -617,6 +1151,7 @@ class AppState extends ChangeNotifier {
     final account = user;
     if (account == null) return 'mustSignIn';
     final existing = profileFor(account.id);
+    final firstStory = existing == null || existing.qui.trim().isEmpty;
     final name = nombre.trim();
     final story = qui.trim();
     final photo = photoUrl ?? existing?.photoUrl;
@@ -655,6 +1190,7 @@ class AppState extends ChangeNotifier {
     final gateway = accounts;
     if (gateway == null) {
       notifyListeners();
+      if (firstStory) await _notifyAdmins(tipo: 'carerPending', datos: {'name': name});
       return null;
     }
     try {
@@ -671,6 +1207,7 @@ class AppState extends ChangeNotifier {
         photoUrl: photo,
       );
       notifyListeners();
+      if (firstStory) await _notifyAdmins(tipo: 'carerPending', datos: {'name': name});
       return null;
     } on AccountFailure catch (error) {
       notifyListeners();
@@ -678,8 +1215,9 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<String?> saveCangurProfile(CangurProfile profile) async {
+  Future<String?> saveCangurProfile(CangurProfile profile, {bool? previouslyActive}) async {
     final index = canguros.indexWhere((item) => item.userId == profile.userId);
+    final wasActive = previouslyActive ?? (index >= 0 && canguros[index].activo);
     if (index >= 0) {
       canguros[index] = profile;
     } else {
@@ -689,6 +1227,7 @@ class AppState extends ChangeNotifier {
     final gateway = accounts;
     if (gateway == null) {
       notifyListeners();
+      await _notifyCarerActive(profile, wasActive);
       return null;
     }
     try {
@@ -710,8 +1249,10 @@ class AppState extends ChangeNotifier {
         puntFort: profile.puntFort,
         photoUrl: profile.photoUrl,
         fotos: profile.fotos,
+        bios: profile.bios,
       );
       notifyListeners();
+      await _notifyCarerActive(profile, wasActive);
       return null;
     } on AccountFailure catch (error) {
       notifyListeners();
@@ -719,10 +1260,15 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<String?> saveAvailability(List<AvailabilityException> days) async {
-    final account = user;
-    if (account == null) return 'mustSignIn';
-    final current = profileFor(account.id);
+  Future<void> _notifyCarerActive(CangurProfile profile, bool wasActive) async {
+    if (wasActive || !profile.activo || user?.role != UserRole.admin || user?.id == profile.userId) return;
+    await _publish([_notice(userId: profile.userId, tipo: 'carerActive', datos: {'name': profile.nombre})]);
+  }
+
+  Future<String?> saveAvailability(List<AvailabilityException> days, {String? userId}) async {
+    final id = userId ?? user?.id;
+    if (id == null) return 'mustSignIn';
+    final current = profileFor(id);
     if (current != null) current.exceptions = days;
     final gateway = accounts;
     if (gateway == null) {
@@ -730,7 +1276,7 @@ class AppState extends ChangeNotifier {
       return null;
     }
     try {
-      await gateway.saveAvailability(uid: account.id, days: days);
+      await gateway.saveAvailability(uid: id, days: days);
       notifyListeners();
       return null;
     } on AccountFailure catch (error) {
@@ -797,6 +1343,7 @@ class AppState extends ChangeNotifier {
     );
     reviews.add(review);
     notifyListeners();
+    await _notifyAdmins(tipo: 'reviewAdmin', reservaId: booking.id, datos: {'name': account.nombre, 'stars': '$score'});
     final gateway = accounts;
     if (gateway == null) return null;
     try {
@@ -818,7 +1365,14 @@ class AppState extends ChangeNotifier {
       case UserRole.father:
         return bookings.where((b) => b.padreId == account.id).toList();
       case UserRole.cangur:
-        return bookings.where((b) => b.canguroId == account.id).toList();
+        return bookings.where((booking) {
+          if (booking.tipoServicio == 'ocasional' && booking.estadoPago != 'pagada' && booking.estadoPago != 'pagado') return false;
+          if (booking.canguroId == account.id) return true;
+          return booking.tipoServicio == 'emergencia' &&
+              booking.estado == 'pendiente' &&
+              (booking.canguroId == null || booking.canguroId!.isEmpty) &&
+              booking.candidatas.contains(account.id);
+        }).toList();
       case UserRole.admin:
         return bookings;
     }
@@ -829,6 +1383,146 @@ class AppState extends ChangeNotifier {
       if (profile.userId == userId) return profile;
     }
     return null;
+  }
+
+  Future<List<String>> _adminIds() async {
+    final local = [for (final account in users) if (account.role == UserRole.admin && account.id.isNotEmpty) account.id];
+    final gateway = accounts;
+    if (gateway == null) return local;
+    try {
+      final remote = await gateway.loadAdminIds();
+      if (remote.isNotEmpty) return remote;
+    } on AccountFailure {
+      return local;
+    }
+    return local;
+  }
+
+  AppNotice _notice({
+    required String userId,
+    required String tipo,
+    String reservaId = '',
+    String chatId = '',
+    Map<String, String> datos = const {},
+  }) {
+    return AppNotice(
+      id: 'n${DateTime.now().microsecondsSinceEpoch}-${_noticeSeq++}-$userId',
+      userId: userId,
+      tipo: tipo,
+      titulo: noticeTitle(AppLang.ca, tipo, datos),
+      cuerpo: noticeBody(AppLang.ca, tipo, datos),
+      createdAt: DateTime.now(),
+      reservaId: reservaId,
+      chatId: chatId,
+      datos: datos,
+    );
+  }
+
+  Future<void> _publish(List<AppNotice> items) async {
+    final fresh = [for (final item in items) if (item.userId.isNotEmpty && item.userId != 'moncangur') item];
+    if (fresh.isEmpty) return;
+    final gateway = accounts;
+    var saved = gateway == null;
+    if (gateway != null) {
+      try {
+        await gateway.saveNotices(fresh);
+        saved = true;
+      } on AccountFailure {
+        saved = false;
+      }
+    }
+    for (final item in fresh) {
+      if (saved && gateway != null) {
+        _pendingNotices.add(item.id);
+      } else if (gateway != null) {
+        _keptNotices.add(item.id);
+      }
+      notices.removeWhere((notice) => notice.id == item.id);
+      notices.insert(0, item);
+    }
+    notifyListeners();
+  }
+
+  Future<void> _closeUrgent(String reservaId) async {
+    for (final notice in notices) {
+      if (notice.reservaId == reservaId && notice.tipo == 'urgentRequest') notice.cerrada = true;
+    }
+    notifyListeners();
+    final gateway = accounts;
+    if (gateway == null) return;
+    try {
+      await gateway.closeNotices(reservaId: reservaId, tipo: 'urgentRequest');
+    } on AccountFailure {
+      return;
+    }
+  }
+
+  Future<void> _notifyMessage({
+    required String chatId,
+    required String reservaId,
+    required AppUser sender,
+    required String text,
+    required String contentType,
+  }) async {
+    final booking = _booking(reservaId) ?? _booking(chatId);
+    final quote = contentType == 'application/pdf' && booking?.estado == 'presupuesto' && sender.role == UserRole.admin;
+    final recipients = await _messageRecipients(chatId: chatId, reservaId: reservaId, sender: sender.id);
+    final tipo = quote ? 'quoteSent' : 'message';
+    await _publish([
+      for (final id in recipients)
+        _notice(
+          userId: id,
+          tipo: tipo,
+          reservaId: booking?.id ?? reservaId,
+          chatId: chatId,
+          datos: {'name': sender.nombre.trim(), 'text': text},
+        ),
+    ]);
+  }
+
+  Future<void> _notifyDirectBooking(Booking booking) async {
+    final carer = booking.canguroId ?? '';
+    if (carer.isNotEmpty) {
+      await _publish([_notice(userId: carer, tipo: 'newBooking', reservaId: booking.id, datos: {'name': booking.padreNombre})]);
+    }
+    final admins = await _adminIds();
+    await _publish([for (final id in admins) _notice(userId: id, tipo: 'newBookingAdmin', reservaId: booking.id, datos: {'name': booking.padreNombre})]);
+  }
+
+  Future<void> _notifyUrgentRequest(Booking booking) async {
+    final family = booking.padreNombre;
+    final items = <AppNotice>[
+      for (final id in booking.candidatas) _notice(userId: id, tipo: 'urgentRequest', reservaId: booking.id, datos: {'name': family}),
+    ];
+    final admins = await _adminIds();
+    items.addAll([for (final id in admins) _notice(userId: id, tipo: 'urgentAdmin', reservaId: booking.id, datos: {'name': family})]);
+    await _publish(items);
+  }
+
+  Future<void> _notifyAdmins({required String tipo, String reservaId = '', Map<String, String> datos = const {}}) async {
+    final ids = await _adminIds();
+    await _publish([for (final id in ids) _notice(userId: id, tipo: tipo, reservaId: reservaId, datos: datos)]);
+  }
+
+  Future<List<String>> _messageRecipients({required String chatId, required String reservaId, required String sender}) async {
+    final key = chatId.startsWith('atencio-') || chatId.startsWith('equip-') ? chatId : (reservaId.startsWith('atencio-') || reservaId.startsWith('equip-') ? reservaId : '');
+    if (key.startsWith('atencio-')) {
+      final father = key.substring('atencio-'.length);
+      if (sender == father) return _adminIds();
+      return father.isEmpty ? const [] : [father];
+    }
+    if (key.startsWith('equip-')) {
+      final carer = key.substring('equip-'.length);
+      if (sender == carer) return _adminIds();
+      return carer.isEmpty ? const [] : [carer];
+    }
+    final booking = _booking(reservaId) ?? _booking(chatId);
+    if (booking == null) return const [];
+    final ids = <String>[];
+    if (booking.padreId.isNotEmpty && booking.padreId != sender) ids.add(booking.padreId);
+    final carer = booking.canguroId ?? '';
+    if (carer.isNotEmpty && carer != sender && carer != 'moncangur') ids.add(carer);
+    return ids;
   }
 
   Booking? _booking(String id) {

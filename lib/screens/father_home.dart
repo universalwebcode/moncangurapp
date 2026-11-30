@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 
+import '../domain/pricing.dart';
 import '../l10n/home_copy.dart';
 import '../l10n/reserva_copy.dart';
 import '../models/models.dart';
 import '../widgets/mc_widgets.dart';
 import 'event_form_screen.dart';
+import 'notifications_screen.dart';
 import 'extra_form_screen.dart';
 import 'fix_form_screen.dart';
 import 'reserva_screen.dart';
@@ -63,6 +65,10 @@ class _FatherServicesTabState extends State<FatherServicesTab> {
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
     final lang = state.lang;
+    final rawPhoto = state.user?.perfil['foto'];
+    final photo = rawPhoto is String ? rawPhoto : '';
+    final person = state.user?.nombre.trim() ?? '';
+    final initial = person.isNotEmpty ? person[0].toUpperCase() : 'M';
     final colors = _HomeLook.of(context);
     final services = _ordered(state.services);
     if (_pageIndex >= services.length) _pageIndex = 0;
@@ -92,13 +98,28 @@ class _FatherServicesTabState extends State<FatherServicesTab> {
                       ],
                     ),
                   ),
+                  ProfilePhoto(key: ValueKey(photo), photo: photo, initial: initial, size: 42, radius: 13, background: colors.menta),
+                  const SizedBox(width: 8),
+                  NoticeBell(background: colors.menta15, iconColor: colors.ink),
+                  const SizedBox(width: 8),
                   Material(
                     color: colors.menta15,
                     borderRadius: BorderRadius.circular(13),
                     child: InkWell(
                       onTap: widget.onOpenMenu,
                       borderRadius: BorderRadius.circular(13),
-                      child: SizedBox(width: 42, height: 42, child: Icon(Icons.menu, color: colors.ink)),
+                      child: SizedBox(
+                        width: 42,
+                        height: 42,
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            Center(child: Icon(Icons.menu, color: colors.ink)),
+                            if (state.unreadChatCount() > 0)
+                              Positioned(right: 0, top: 0, child: UnreadCount(state.unreadChatCount(), badgeKey: const Key('home-chat-badge'))),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -240,9 +261,9 @@ class _ServiceCard extends StatelessWidget {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.info_outline, size: 14, color: colors.ink),
+                          const Icon(Icons.info_outline, size: 14, color: Color(0xFF1A1A1A)),
                           const SizedBox(width: 5),
-                          Text(hm(lang, proposal ? 'ask' : 'more'), style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 12, color: colors.ink)),
+                          Text(hm(lang, proposal ? 'ask' : 'more'), style: const TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 12, color: Color(0xFF1A1A1A))),
                         ],
                       ),
                     ),
@@ -257,11 +278,17 @@ class _ServiceCard extends StatelessWidget {
   }
 
   Widget _photo(ServiceOffer service) {
+    final image = service.image;
+    if (image != null && image.isNotEmpty) {
+      return Image.network(image, fit: BoxFit.cover, errorBuilder: (context, error, stack) => _photoFallback(service));
+    }
+    return _photoFallback(service);
+  }
+
+  Widget _photoFallback(ServiceOffer service) {
     final asset = _photos[service.tipoServicio];
     if (asset != null) return Image.asset(asset, fit: BoxFit.cover);
-    final image = service.image;
-    if (image == null || image.isEmpty) return ColoredBox(color: colors.menta);
-    return Image.network(image, fit: BoxFit.cover, errorBuilder: (context, error, stack) => ColoredBox(color: colors.menta));
+    return ColoredBox(color: colors.menta);
   }
 }
 
@@ -421,7 +448,7 @@ class _RateTable extends StatelessWidget {
                 _cell('€/h', colors, header: true, align: TextAlign.right),
               ],
             ),
-            for (var n = 1; n <= 5; n++)
+            for (final n in _rateRows(service))
               TableRow(
                 decoration: BoxDecoration(border: Border(top: BorderSide(color: colors.line))),
                 children: [
@@ -573,15 +600,13 @@ IconData _icon(String tipo) {
   }
 }
 
-double _rate(ServiceOffer service, int children) {
-  final key = children < 1 ? 1 : (children > 5 ? 5 : children);
-  final mapped = service.tarifasPorNinosConIGI[key] ?? service.tarifasPorNinos[key];
-  if (mapped != null) return mapped;
-  const ocasional = <double>[0, 25, 28, 32, 38, 45];
-  const urgent = <double>[0, 35, 40, 50, 60, 70];
-  if (service.tipoServicio == 'emergencia') return urgent[key];
-  return ocasional[key];
+List<int> _rateRows(ServiceOffer service) {
+  final keys = service.tarifasPorNinosConIGI.keys.toList()..sort();
+  if (keys.isNotEmpty) return keys;
+  return const [1, 2, 3, 4, 5];
 }
+
+double _rate(ServiceOffer service, int children) => Pricing.clientHourly(service, children);
 
 String _plain(double value) => value == value.roundToDouble() ? '${value.round()}' : value.toStringAsFixed(0);
 

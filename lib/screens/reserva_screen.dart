@@ -1,16 +1,19 @@
 import 'dart:math' as math;
 
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../data/team_cangurs.dart';
 import '../domain/availability.dart';
 import '../domain/pricing.dart';
+import '../domain/time_slots.dart';
 import '../l10n/reserva_copy.dart';
 import '../models/models.dart';
 import '../services/account_gateway.dart';
 import '../services/redsys_browser.dart';
 import '../services/redsys_payment.dart';
+import 'redsys_checkout_screen.dart';
 import '../state/app_state.dart';
 import '../widgets/mc_widgets.dart';
 import 'extra_form_screen.dart';
@@ -40,28 +43,10 @@ int _carersFor(ServiceOffer service, int children) {
   return math.max(1, (children / 7).ceil());
 }
 
-const _ocasionalRates = {1: 25.0, 2: 28.0, 3: 32.0, 4: 38.0, 5: 45.0};
-const _urgentRates = {1: 35.0, 2: 40.0, 3: 50.0, 4: 60.0, 5: 70.0};
-const _eventTiers = {1: 40.0, 2: 70.0, 3: 100.0, 4: 130.0, 5: 160.0};
 const _avatarColors = [Color(0xFF6E82A6), Color(0xFFA98E7B), Color(0xFF8CA598), Color(0xFF9487B3), Color(0xFFC08457)];
 const _minutes = ['00', '15', '30', '45'];
 
-double _mappedRate(ServiceOffer service, int key) {
-  return service.tarifasPorNinosConIGI[key] ?? service.tarifasPorNinos[key] ?? _fallbackRate(service, key);
-}
-
-double _fallbackRate(ServiceOffer service, int key) {
-  switch (service.tipoServicio) {
-    case 'eventos':
-      return _eventTiers[key.clamp(1, 5)]!;
-    case 'emergencia':
-      return _urgentRates[key.clamp(1, 5)]!;
-    case 'ocasional':
-      return _ocasionalRates[key.clamp(1, 5)]!;
-    default:
-      return Pricing.clientHourly(service, key);
-  }
-}
+double _mappedRate(ServiceOffer service, int key) => Pricing.clientHourly(service, key);
 
 String _serviceTitle(AppLang lang, ServiceOffer service) {
   switch (service.tipoServicio) {
@@ -80,20 +65,20 @@ String _serviceTitle(AppLang lang, ServiceOffer service) {
   }
 }
 
-String _serviceEmoji(String tipo) {
+String? _serviceIcon(String tipo) {
   switch (tipo) {
     case 'ocasional':
-      return '🌙';
+      return 'assets/images/ilustracions/ocasional.jpg';
     case 'emergencia':
-      return '⚡';
+      return 'assets/images/ilustracions/urgencia.jpg';
     case 'eventos':
-      return '✨';
+      return 'assets/images/ilustracions/esdeveniments.jpg';
     case 'fijo':
-      return '🌿';
+      return 'assets/images/ilustracions/fix.jpg';
     case 'repaso':
-      return '🎨';
+      return 'assets/images/ilustracions/extraescolar.jpg';
     default:
-      return '🧸';
+      return null;
   }
 }
 
@@ -101,12 +86,14 @@ String _wholeEuro(double value) => value == value.roundToDouble() ? '${value.rou
 
 String _money(double value) => '${value.toStringAsFixed(2)} €';
 
-String _endClock(String start, int hours) {
+String _endClock(String start, int minutes) {
   final parts = start.split(':');
-  final h = int.tryParse(parts.first) ?? 0;
-  final m = parts.length > 1 ? parts[1] : '00';
-  final end = h + hours;
-  return '${end < 10 ? '0$end' : end}:$m';
+  final hour = int.tryParse(parts.first) ?? 0;
+  final minute = parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0;
+  final total = hour * 60 + minute + minutes;
+  final endHour = total ~/ 60;
+  final endMinute = total % 60;
+  return '${endHour.toString().padLeft(2, '0')}:${endMinute.toString().padLeft(2, '0')}';
 }
 
 String _langChip(String name) {
@@ -143,6 +130,7 @@ class _ReservaScreenState extends State<ReservaScreen> {
 
   int _step = 1;
   bool _done = false;
+  bool _urgentSent = false;
   bool _seeded = false;
   bool _appliedCangur = false;
   bool _saving = false;
@@ -154,9 +142,10 @@ class _ReservaScreenState extends State<ReservaScreen> {
   int _children = 1;
   DateTime? _date;
   String? _start;
-  int _duration = 2;
+  int _duration = 120;
   bool _profileAddress = true;
   final List<String> _picked = [];
+  final Map<String, String> _bioLang = {};
   bool _facePaint = false;
   bool _decor = false;
   int _ageFrom = 3;
@@ -171,22 +160,33 @@ class _ReservaScreenState extends State<ReservaScreen> {
     listenForRedsys(_onRedsys);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      AppScope.of(context).refreshCanguros();
+      final state = AppScope.of(context);
+      state.refreshServices();
+      state.refreshCanguros();
     });
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final services = AppScope.of(context).services;
     if (!_seeded) {
       _seeded = true;
       final id = widget.initialServiceId;
       if (id != null) {
-        for (final service in AppScope.of(context).services) {
+        for (final service in services) {
           if (service.id != id || _kindOf(service) == _Kind.form) continue;
           _service = service;
-          final minHours = _minHoursOf(service);
-          if (_duration < minHours) _duration = minHours;
+          _fitDuration(service);
+        }
+      }
+    } else {
+      final selected = _service;
+      if (selected != null) {
+        for (final service in services) {
+          if (service.id != selected.id) continue;
+          _service = service;
+          break;
         }
       }
     }
@@ -212,6 +212,21 @@ class _ReservaScreenState extends State<ReservaScreen> {
 
   bool get _isEvent => _service != null && _kindOf(_service!) == _Kind.event;
 
+  bool get _urgent => _service?.tipoServicio == 'emergencia';
+
+  void _fitDuration(ServiceOffer service) {
+    var minutes = _duration;
+    final minMinutes = _minHoursOf(service) * 60;
+    if (minutes < minMinutes) minutes = minMinutes;
+    final step = service.tipoServicio == 'emergencia' ? 30 : 15;
+    final rest = minutes % step;
+    if (rest != 0) minutes += step - rest;
+    if (minutes > 12 * 60) minutes = 12 * 60;
+    _duration = minutes;
+    final start = _start;
+    if (service.tipoServicio == 'emergencia' && start != null && !urgentStartAllowed(start)) _start = null;
+  }
+
   int get _carers => _service == null ? 1 : _carersFor(_service!, _children);
 
   bool get _canContinue {
@@ -221,9 +236,9 @@ class _ReservaScreenState extends State<ReservaScreen> {
       case 3:
         return _date != null;
       case 4:
-        return _start != null;
+        return _start != null && (!_urgent || urgentStartAllowed(_start!));
       case 5:
-        return _picked.length == _carers;
+        return _urgent ? _duration >= 120 && _duration % 30 == 0 : _picked.length == _carers;
       default:
         return true;
     }
@@ -232,6 +247,25 @@ class _ReservaScreenState extends State<ReservaScreen> {
   void _go(int step) {
     setState(() => _step = step);
     if (_scroll.hasClients) _scroll.jumpTo(0);
+    if (step == 5 || (_urgent && step == 7)) _refreshHolds();
+  }
+
+  Future<void> _refreshHolds() async {
+    final state = AppScope.of(context);
+    try {
+      await state.refreshSlotHolds();
+    } on AccountFailure {
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _picked.removeWhere((id) {
+        for (final profile in state.canguros) {
+          if (profile.userId == id) return !_cangurOpen(profile);
+        }
+        return true;
+      });
+    });
   }
 
   void _select(ServiceOffer service) {
@@ -253,8 +287,7 @@ class _ReservaScreenState extends State<ReservaScreen> {
     }
     setState(() {
       _service = service;
-      final minHours = _minHoursOf(service);
-      if (_duration < minHours) _duration = minHours;
+      _fitDuration(service);
       if (_children > _maxKidsOf(service)) _children = _maxKidsOf(service);
       _picked.clear();
       _date = null;
@@ -270,8 +303,6 @@ class _ReservaScreenState extends State<ReservaScreen> {
     final tipo = _service?.tipoServicio;
     if (tipo == 'emergencia') return diff <= 1;
     if (tipo == 'ocasional' && diff < 1) return false;
-    if (date.weekday == DateTime.sunday) return false;
-    if (date.day % 7 == 0) return false;
     return true;
   }
 
@@ -291,14 +322,18 @@ class _ReservaScreenState extends State<ReservaScreen> {
     final date = _date;
     final start = _start;
     if (service == null || date == null || start == null) return false;
-    if (_kindOf(service) == _Kind.event) return true;
-    return cangurMatches(
-      profile: profile,
-      tipoServicio: service.tipoServicio,
-      date: date,
-      start: start,
-      end: _endClock(start, _duration),
-    );
+    final end = _endClock(start, _duration);
+    if (_kindOf(service) != _Kind.event &&
+        !cangurMatches(
+          profile: profile,
+          tipoServicio: service.tipoServicio,
+          date: date,
+          start: start,
+          end: end,
+        )) {
+      return false;
+    }
+    return !AppScope.of(context).cangurSlotTaken(cangurId: profile.userId, date: date, start: start, end: end);
   }
 
   void _toggleCangur(CangurProfile profile) {
@@ -331,8 +366,9 @@ class _ReservaScreenState extends State<ReservaScreen> {
 
   _Quote _quote(ServiceOffer service) {
     final hourly = _hourly(service);
-    final base = hourly * _duration;
-    final night = _night ? 5.0 * _duration : 0.0;
+    final hours = _duration / 60;
+    final base = hourly * hours;
+    final night = _night ? 5.0 * hours : 0.0;
     final extras = _isEvent ? (_facePaint ? 30.0 : 0) + (_decor ? 150.0 : 0) : 0.0;
     return _Quote(hourly: hourly, base: base, night: night, total: base + night + extras);
   }
@@ -358,7 +394,14 @@ class _ReservaScreenState extends State<ReservaScreen> {
       context: context,
       backgroundColor: colors.card,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (context) => _TimeSheet(colors: colors, title: rt(lang, 'startLabel'), confirm: rt(lang, 'confirmTime'), hour: hour, minute: minute),
+      builder: (context) => _TimeSheet(
+        colors: colors,
+        title: rt(lang, 'startLabel'),
+        confirm: rt(lang, 'confirmTime'),
+        hour: hour,
+        minute: minute,
+        slots: _urgent ? urgentStartSlots : null,
+      ),
     );
     if (picked == null) return;
     setState(() {
@@ -369,6 +412,10 @@ class _ReservaScreenState extends State<ReservaScreen> {
 
   Future<void> _confirmBooking() async {
     if (_saving) return;
+    if (_urgent) {
+      await _sendUrgent();
+      return;
+    }
     final state = AppScope.of(context);
     final service = _service;
     final date = _date;
@@ -419,12 +466,66 @@ class _ReservaScreenState extends State<ReservaScreen> {
     }
   }
 
-  Future<void> _startPay() async {
+  List<CangurProfile> _urgentCarers(AppState state) => urgentRecipients(state.canguros);
+
+  Future<void> _sendUrgent() async {
+    if (_saving) return;
+    final state = AppScope.of(context);
+    final service = _service;
+    final date = _date;
+    final start = _start;
+    if (service == null || date == null || start == null || !urgentStartAllowed(start) || _duration < 120 || _duration % 30 != 0) {
+      setState(() => _payError = state.tr('networkError'));
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _payError = null;
+    });
+    try {
+      await state.refreshCanguros();
+      if (!mounted) return;
+      final carers = _urgentCarers(state);
+      final booking = await state.placeUrgentReserva(
+        service: service,
+        date: date,
+        start: start,
+        end: _endClock(start, _duration),
+        durationMinutes: _duration,
+        children: _children,
+        address: _addressLine(state.lang),
+        carers: carers,
+        total: _quote(service).total,
+      );
+      if (!mounted) return;
+      if (booking == null) {
+        setState(() => _payError = state.tr('networkError'));
+        return;
+      }
+      setState(() => _urgentSent = true);
+    } on AccountFailure catch (error) {
+      if (!mounted) return;
+      setState(() => _payError = state.tr(error.code));
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _payError = state.tr('networkError'));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _startPay(String method) async {
     final booking = _payBooking;
     final state = AppScope.of(context);
     if (booking == null || _saving) return;
-    final tab = openPaymentTab();
-    if (tab == null) {
+    final block = await state.paymentSlotBlock(booking);
+    if (!mounted) return;
+    if (block != null) {
+      setState(() => _payError = state.tr(block));
+      return;
+    }
+    final webTab = kIsWeb ? openPaymentTab() : null;
+    if (kIsWeb && webTab == null) {
       setState(() => _payError = rt(state.lang, 'payBlocked'));
       return;
     }
@@ -436,12 +537,30 @@ class _ReservaScreenState extends State<ReservaScreen> {
       final form = await const RedsysPayment().create(
         bookingId: booking.id,
         amountCents: ((booking.total ?? 0) * 100).round(),
+        method: method,
+        origin: kIsWeb ? browserOrigin() : hostedPaymentOrigin,
+        phone: method == 'bizum' ? bizumMobile(state.user?.telefono ?? '') : '',
+        lang: state.lang.name,
       );
       _order = form.order.isEmpty ? null : form.order;
-      submitRedsysForm(url: form.url, version: form.version, parameters: form.parameters, signature: form.signature);
+      if (kIsWeb) {
+        submitRedsysForm(url: form.url, version: form.version, parameters: form.parameters, signature: form.signature);
+        return;
+      }
+      if (!mounted) return;
+      setState(() => _saving = false);
+      final result = await Navigator.of(context).push<RedsysCheckoutResult>(
+        MaterialPageRoute(builder: (_) => RedsysCheckoutScreen(form: form, title: rt(state.lang, 'payCheckout'))),
+      );
+      if (!mounted || result == null) return;
+      if (result == RedsysCheckoutResult.unavailable) {
+        setState(() => _payError = rt(state.lang, method == 'bizum' ? 'bizumUnavailable' : 'payFailed'));
+        return;
+      }
+      _onRedsys(result == RedsysCheckoutResult.paid, form.order);
     } catch (error) {
       final message = _payFailure(state.lang, error);
-      tab.showMessage(rt(state.lang, 'payTitle'), message);
+      webTab?.showMessage(rt(state.lang, 'payTitle'), message);
       if (mounted) setState(() => _payError = message);
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -466,10 +585,10 @@ class _ReservaScreenState extends State<ReservaScreen> {
       setState(() => _payError = rt(lang, 'payFailed'));
       return;
     }
-    _waitForBank();
+    _savePaid();
   }
 
-  Future<void> _waitForBank() async {
+  Future<void> _savePaid() async {
     final booking = _payBooking;
     if (booking == null) return;
     final lang = AppScope.of(context).lang;
@@ -477,33 +596,18 @@ class _ReservaScreenState extends State<ReservaScreen> {
       _confirming = true;
       _payError = null;
     });
-    for (var attempt = 0; attempt < 15; attempt++) {
-      final snap = await FirebaseFirestore.instance.collection('reservas').doc(booking.id).get();
-      if (!mounted) return;
-      final status = snap.data()?['estadoPago'];
-      if (status == 'pagada' || status == 'pagado') {
-        booking.estado = 'confirmada';
-        AppScope.of(context).setPayment(booking.id, true);
-        setState(() {
-          _done = true;
-          _confirming = false;
-        });
-        return;
-      }
-      if (status == 'fallido') {
-        AppScope.of(context).setPayment(booking.id, false);
-        setState(() {
-          _confirming = false;
-          _payError = rt(lang, 'payFailed');
-        });
-        return;
-      }
-      await Future<void>.delayed(const Duration(seconds: 2));
-    }
+    final error = await AppScope.of(context).confirmPaid(booking.id);
     if (!mounted) return;
+    if (error != null) {
+      setState(() {
+        _confirming = false;
+        _payError = error == 'rulesDenied' ? AppScope.of(context).tr('rulesDenied') : rt(lang, 'payFailed');
+      });
+      return;
+    }
     setState(() {
+      _done = true;
       _confirming = false;
-      _payError = rt(lang, 'payPending');
     });
   }
 
@@ -521,9 +625,11 @@ class _ReservaScreenState extends State<ReservaScreen> {
             constraints: const BoxConstraints(maxWidth: 520),
             child: _done
                 ? _doneView(colors, lang)
-                : _payBooking != null
-                    ? _payView(colors, lang)
-                    : _flow(colors, lang, state),
+                : _urgentSent
+                    ? _urgentSentView(colors, lang)
+                    : _payBooking != null
+                        ? _payView(colors, lang)
+                        : _flow(colors, lang, state),
           ),
         ),
       ),
@@ -582,7 +688,31 @@ class _ReservaScreenState extends State<ReservaScreen> {
     );
   }
 
+  String _stepName(AppLang lang) {
+    if (_urgent && _step == 4) return rt(lang, 'stepStart');
+    if (_urgent && _step == 5) return rt(lang, 'stepDuration');
+    return rt(lang, 'step$_step');
+  }
+
   Widget _stepBody(_ReservaColors colors, AppLang lang, AppState state) {
+    if (_urgent) {
+      switch (_step) {
+        case 1:
+          return _services(colors, lang, state);
+        case 2:
+          return _childrenStep(colors, lang);
+        case 3:
+          return _dayStep(colors, lang);
+        case 4:
+          return _urgentStartStep(colors, lang);
+        case 5:
+          return _urgentDurationStep(colors, lang);
+        case 6:
+          return _addressStep(colors, lang, state);
+        default:
+          return _summaryStep(colors, lang);
+      }
+    }
     switch (_step) {
       case 1:
         return _services(colors, lang, state);
@@ -606,7 +736,7 @@ class _ReservaScreenState extends State<ReservaScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          rt(lang, 'eyebrow', {'n': '$_step', 'label': rt(lang, 'step$_step')}).toUpperCase(),
+          rt(lang, 'eyebrow', {'n': '$_step', 'label': _stepName(lang)}).toUpperCase(),
           style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 11, letterSpacing: 1.4, color: colors.mentaD),
         ),
         const SizedBox(height: 11),
@@ -635,6 +765,20 @@ class _ReservaScreenState extends State<ReservaScreen> {
     );
   }
 
+  Widget _serviceMark(String tipo) {
+    final icon = _serviceIcon(tipo);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: SizedBox(
+        width: 46,
+        height: 46,
+        child: icon == null
+            ? const ColoredBox(color: Color(0xFFF3EFE8), child: Icon(Icons.child_care, color: Color(0xFF8CA598)))
+            : Image.asset(icon, fit: BoxFit.cover),
+      ),
+    );
+  }
+
   Widget _serviceCard(_ReservaColors colors, AppLang lang, ServiceOffer service) {
     final form = _kindOf(service) == _Kind.form;
     final selected = _service?.id == service.id;
@@ -655,7 +799,7 @@ class _ReservaScreenState extends State<ReservaScreen> {
             padding: const EdgeInsets.all(15),
             child: Row(
               children: [
-                Text(_serviceEmoji(service.tipoServicio), style: const TextStyle(fontSize: 26)),
+                _serviceMark(service.tipoServicio),
                 const SizedBox(width: 13),
                 Expanded(
                   child: Column(
@@ -917,6 +1061,7 @@ class _ReservaScreenState extends State<ReservaScreen> {
   Widget _timeStep(_ReservaColors colors, AppLang lang) {
     final start = _start;
     final minHours = _service == null ? 2 : _minHoursOf(_service!);
+    final minMinutes = minHours * 60;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -963,16 +1108,16 @@ class _ReservaScreenState extends State<ReservaScreen> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _smallButton(colors, '−', _duration > minHours ? () => setState(() => _duration -= 1) : null),
+              _smallButton(colors, '−', _duration > minMinutes ? () => setState(() => _duration -= 15) : null),
               SizedBox(
-                width: 120,
+                width: 148,
                 child: Text(
-                  rt(lang, 'hours', {'n': '$_duration'}),
+                  rt(lang, 'hours', {'n': formatDuration(_duration)}),
                   textAlign: TextAlign.center,
                   style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, color: colors.ink),
                 ),
               ),
-              _smallButton(colors, '+', _duration < 12 ? () => setState(() => _duration += 1) : null),
+              _smallButton(colors, '+', _duration < 12 * 60 ? () => setState(() => _duration += 15) : null),
             ],
           ),
         ),
@@ -980,7 +1125,73 @@ class _ReservaScreenState extends State<ReservaScreen> {
         _boldPiece(colors, rt(lang, 'minNote', {'n': '$minHours'}), '$minHours h', colors.brun, size: 13),
         if (start != null) ...[
           const SizedBox(height: 8),
-          _boldPiece(colors, rt(lang, 'endNote', {'time': _endClock(start, _duration), 'n': '$_duration'}), _endClock(start, _duration), colors.ink, size: 13.5),
+          _boldPiece(colors, rt(lang, 'endNote', {'time': _endClock(start, _duration), 'n': formatDuration(_duration)}), _endClock(start, _duration), colors.ink, size: 13.5),
+        ],
+      ],
+    );
+  }
+
+  Widget _urgentStartStep(_ReservaColors colors, AppLang lang) {
+    final start = _start;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _heading(colors, lang, rt(lang, 'urgentStartTitle'), rt(lang, 'urgentStartSub')),
+        _label(colors, rt(lang, 'startLabel')),
+        Material(
+          color: colors.card,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13), side: BorderSide(color: colors.line, width: 1.5)),
+          child: InkWell(
+            onTap: () => _pickTime(lang, colors),
+            borderRadius: BorderRadius.circular(13),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(15, 14, 15, 14),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      start ?? rt(lang, 'pickTime'),
+                      style: TextStyle(fontFamily: 'Nunito', fontWeight: start == null ? FontWeight.w600 : FontWeight.w800, fontSize: 16, color: start == null ? colors.text2 : colors.ink),
+                    ),
+                  ),
+                  Icon(Icons.schedule, color: colors.mentaD, size: 20),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _urgentDurationStep(_ReservaColors colors, AppLang lang) {
+    const minMinutes = 120;
+    final start = _start;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _heading(colors, lang, rt(lang, 'urgentDurationTitle'), rt(lang, 'urgentDurationSub')),
+        _label(colors, rt(lang, 'duration')),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(color: colors.card, borderRadius: BorderRadius.circular(14), border: Border.all(color: colors.line, width: 1.5)),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _smallButton(colors, '−', _duration > minMinutes ? () => setState(() => _duration -= 30) : null),
+              SizedBox(
+                width: 148,
+                child: Text(rt(lang, 'hours', {'n': formatDuration(_duration)}), textAlign: TextAlign.center, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, color: colors.ink)),
+              ),
+              _smallButton(colors, '+', _duration < 12 * 60 ? () => setState(() => _duration += 30) : null),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        _boldPiece(colors, rt(lang, 'minNote', {'n': '2'}), '2 h', colors.brun, size: 13),
+        if (start != null) ...[
+          const SizedBox(height: 8),
+          _boldPiece(colors, rt(lang, 'endNote', {'time': _endClock(start, _duration), 'n': formatDuration(_duration)}), _endClock(start, _duration), colors.ink, size: 13.5),
         ],
       ],
     );
@@ -988,6 +1199,7 @@ class _ReservaScreenState extends State<ReservaScreen> {
 
   Widget _cangurStep(_ReservaColors colors, AppLang lang, AppState state) {
     final carers = _carers;
+    final open = [for (final profile in _orderedCanguros(state)) if (_cangurOpen(profile)) profile];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -997,15 +1209,28 @@ class _ReservaScreenState extends State<ReservaScreen> {
           _isEvent ? rt(lang, 'cangurTitleEvent') : rt(lang, 'cangurTitle'),
           _isEvent ? rt(lang, 'cangurSubEvent', {'n': '$carers'}) : rt(lang, 'cangurSub'),
         ),
-        if (carers > 1)
+        if (open.isEmpty)
           Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Text(
-              rt(lang, 'selectedCount', {'a': '${_picked.length}', 'b': '$carers'}),
-              style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 14, color: colors.mentaD),
+            padding: const EdgeInsets.only(top: 18),
+            child: Column(
+              children: [
+                Image.asset('assets/images/ilustracions/triste.jpg', height: 180, fit: BoxFit.contain),
+                const SizedBox(height: 16),
+                Text(rt(lang, 'noCarerSlot'), textAlign: TextAlign.center, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, fontSize: 15, height: 1.45, color: colors.ink)),
+              ],
             ),
-          ),
-        for (final entry in _orderedCanguros(state).indexed) _cangurCard(colors, entry.$2, entry.$1),
+          )
+        else ...[
+          if (carers > 1)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                rt(lang, 'selectedCount', {'a': '${_picked.length}', 'b': '$carers'}),
+                style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 14, color: colors.mentaD),
+              ),
+            ),
+          for (final entry in open.indexed) _cangurCard(colors, entry.$2, entry.$1),
+        ],
       ],
     );
   }
@@ -1028,6 +1253,10 @@ class _ReservaScreenState extends State<ReservaScreen> {
         child: photo == null ? fallback : Image.network(photo, fit: BoxFit.cover, errorBuilder: (_, _, _) => fallback),
       ),
     );
+  }
+
+  String _bioText(CangurProfile profile) {
+    return bioFor(profile, _bioLang[profile.userId] ?? 'ca').qui;
   }
 
   Widget _cangurCard(_ReservaColors colors, CangurProfile profile, int index) {
@@ -1058,7 +1287,26 @@ class _ReservaScreenState extends State<ReservaScreen> {
                       children: [
                         Text(profile.nombre, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 16, color: colors.ink)),
                         const SizedBox(height: 1),
-                        Text(profile.descripcionPersonal, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'Nunito', fontSize: 12.5, color: colors.text2)),
+                        Text(_bioText(profile), maxLines: 4, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'Nunito', fontSize: 12.5, color: colors.text2)),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 4,
+                          children: [
+                            for (final code in const ['ca', 'es', 'en', 'fr'])
+                              if (bioReady(profile, code))
+                                GestureDetector(
+                                  onTap: () => setState(() => _bioLang[profile.userId] = code),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: (_bioLang[profile.userId] ?? 'ca') == code ? colors.mentaD : colors.menta15,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(code.toUpperCase(), style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 10, color: (_bioLang[profile.userId] ?? 'ca') == code ? Colors.white : colors.ink)),
+                                  ),
+                                ),
+                          ],
+                        ),
                         const SizedBox(height: 6),
                         Wrap(
                           spacing: 5,
@@ -1202,7 +1450,7 @@ class _ReservaScreenState extends State<ReservaScreen> {
             padding: const EdgeInsets.only(bottom: 12),
             child: Text(_payError!, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, color: colors.brun)),
           ),
-        if (!celebrate) _heading(colors, lang, rt(lang, 'summaryTitle'), rt(lang, 'summarySub')),
+        if (!celebrate) _heading(colors, lang, rt(lang, _urgent ? 'urgentSummaryTitle' : 'summaryTitle'), rt(lang, _urgent ? 'urgentSummarySub' : 'summarySub')),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           decoration: BoxDecoration(
@@ -1213,13 +1461,18 @@ class _ReservaScreenState extends State<ReservaScreen> {
           child: Column(
             children: [
               _summaryRow(colors, rt(lang, 'service'), _serviceTitle(lang, service), line: true),
-              _summaryRow(colors, names.length > 1 ? rt(lang, 'cangurs') : rt(lang, 'cangur'), names.isEmpty ? '—' : names.join(', '), line: true),
+              _summaryRow(
+                colors,
+                rt(lang, 'cangur'),
+                _urgent ? rt(lang, 'allCarers', {'n': '${_urgentCarers(AppScope.of(context)).length}'}) : (names.isEmpty ? '—' : names.join(', ')),
+                line: true,
+              ),
               _summaryRow(colors, rt(lang, 'day'), dayText, line: true),
               _summaryRow(colors, rt(lang, 'time'), timeText, line: true),
               _summaryRow(colors, rt(lang, 'children'), kids, line: true),
               if (_isEvent) _summaryRow(colors, rt(lang, 'ages'), rt(lang, 'agesValue', {'from': '$_ageFrom', 'to': '$_ageTo'}), line: true),
               _summaryRow(colors, rt(lang, 'address'), _addressLine(lang), line: celebrate),
-              if (celebrate) _summaryRow(colors, rt(lang, 'paid'), _money(quote.total), line: false),
+              if (celebrate && !_urgent) _summaryRow(colors, rt(lang, 'paid'), _money(quote.total), line: false),
             ],
           ),
         ),
@@ -1231,7 +1484,7 @@ class _ReservaScreenState extends State<ReservaScreen> {
           decoration: BoxDecoration(color: colors.menta15, borderRadius: BorderRadius.circular(16)),
           child: Column(
             children: [
-              _priceLine(colors, rt(lang, 'rateLine', {'rate': _wholeEuro(quote.hourly), 'hours': '$_duration'}), _money(quote.base)),
+              _priceLine(colors, rt(lang, 'rateLine', {'rate': _wholeEuro(quote.hourly), 'hours': formatDuration(_duration)}), _money(quote.base)),
               if (quote.night > 0) _priceLine(colors, rt(lang, 'night'), _money(quote.night)),
               if (_isEvent && _facePaint) _priceLine(colors, rt(lang, 'facePaint'), _money(30)),
               if (_isEvent && _decor) _priceLine(colors, rt(lang, 'decor'), _money(150)),
@@ -1299,11 +1552,17 @@ class _ReservaScreenState extends State<ReservaScreen> {
           stops: const [0, 0.26, 1],
         ),
       ),
-      child: Row(
+      child: Column(
+        children: [
+          if (_payError != null) ...[
+            Text(_payError!, textAlign: TextAlign.center, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700, height: 1.4, color: colors.brun)),
+            const SizedBox(height: 10),
+          ],
+          Row(
         children: [
           if (_step > 1) ...[
             OutlinedButton(
-              onPressed: () => _go(_step - 1),
+              onPressed: _saving ? null : () => _go(_step - 1),
               style: OutlinedButton.styleFrom(
                 foregroundColor: colors.text2,
                 side: BorderSide(color: colors.line, width: 1.5),
@@ -1336,15 +1595,19 @@ class _ReservaScreenState extends State<ReservaScreen> {
                   borderRadius: BorderRadius.circular(15),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 15),
-                    child: Text(
-                      last ? rt(lang, 'pay') : rt(lang, 'continue'),
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 16, color: Colors.white),
-                    ),
+                    child: _saving
+                        ? const Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white)))
+                        : Text(
+                            last ? rt(lang, _urgent ? 'sendUrgent' : 'pay') : rt(lang, 'continue'),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 16, color: Colors.white),
+                          ),
                   ),
                 ),
               ),
             ),
+          ),
+        ],
           ),
         ],
       ),
@@ -1380,13 +1643,15 @@ class _ReservaScreenState extends State<ReservaScreen> {
         _payChoice(
           label: rt(lang, 'bizum'),
           color: const Color(0xFF05C0C7),
-          onTap: _saving || _confirming ? null : _startPay,
+          onTap: _saving || _confirming ? null : () => _startPay('bizum'),
         ),
+        const SizedBox(height: 8),
+        Text(rt(lang, 'bizumHint'), style: TextStyle(fontFamily: 'Nunito', fontSize: 12.5, height: 1.4, color: colors.text2)),
         const SizedBox(height: 11),
         _payChoice(
           label: rt(lang, 'card'),
           color: colors.mentaD,
-          onTap: _saving || _confirming ? null : _startPay,
+          onTap: _saving || _confirming ? null : () => _startPay('card'),
         ),
       ],
     );
@@ -1409,6 +1674,34 @@ class _ReservaScreenState extends State<ReservaScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _urgentSentView(_ReservaColors colors, AppLang lang) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(30, 48, 30, 32),
+      children: [
+        const Center(child: Text('⏳', style: TextStyle(fontSize: 52))),
+        const SizedBox(height: 22),
+        Text(rt(lang, 'urgentSentTitle'), textAlign: TextAlign.center, style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 25, color: colors.ink)),
+        const SizedBox(height: 10),
+        Text(rt(lang, 'urgentSentBody'), textAlign: TextAlign.center, style: TextStyle(fontFamily: 'Nunito', fontSize: 14.5, height: 1.6, color: colors.text2)),
+        const SizedBox(height: 20),
+        _summaryStep(colors, lang, celebrate: true),
+        const SizedBox(height: 12),
+        Center(
+          child: OutlinedButton(
+            onPressed: () => Navigator.pop(context),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: colors.text2,
+              side: BorderSide(color: colors.line, width: 1.5),
+              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 13),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+            child: Text(rt(lang, 'home'), style: const TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800)),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1541,13 +1834,14 @@ class _Quote {
 }
 
 class _TimeSheet extends StatefulWidget {
-  const _TimeSheet({required this.colors, required this.title, required this.confirm, required this.hour, required this.minute});
+  const _TimeSheet({required this.colors, required this.title, required this.confirm, required this.hour, required this.minute, this.slots});
 
   final _ReservaColors colors;
   final String title;
   final String confirm;
   final int hour;
   final int minute;
+  final List<String>? slots;
 
   @override
   State<_TimeSheet> createState() => _TimeSheetState();
@@ -1556,13 +1850,26 @@ class _TimeSheet extends StatefulWidget {
 class _TimeSheetState extends State<_TimeSheet> {
   late final FixedExtentScrollController _hours = FixedExtentScrollController(initialItem: widget.hour);
   late final FixedExtentScrollController _minuteWheel = FixedExtentScrollController(initialItem: widget.minute);
+  late final int _slotIndex = _initialSlot();
+  late final FixedExtentScrollController _slotsWheel = FixedExtentScrollController(initialItem: _slotIndex);
   late int _hour = widget.hour;
   late int _minute = widget.minute;
+  late int _slot = _slotIndex;
+
+  int _initialSlot() {
+    final slots = widget.slots;
+    if (slots == null || slots.isEmpty) return 0;
+    final minute = widget.minute < 0 || widget.minute >= _minutes.length ? 0 : widget.minute;
+    final label = '${widget.hour.toString().padLeft(2, '0')}:${_minutes[minute]}';
+    final index = slots.indexOf(label);
+    return index < 0 ? 0 : index;
+  }
 
   @override
   void dispose() {
     _hours.dispose();
     _minuteWheel.dispose();
+    _slotsWheel.dispose();
     super.dispose();
   }
 
@@ -1590,17 +1897,20 @@ class _TimeSheetState extends State<_TimeSheet> {
                     height: 44,
                     child: DecoratedBox(decoration: BoxDecoration(color: colors.menta15, borderRadius: BorderRadius.circular(12))),
                   ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      _wheel(colors, _hours, 24, (index) => index.toString().padLeft(2, '0'), _hour, (index) => setState(() => _hour = index)),
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 3),
-                        child: Text(':', style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 24, color: colors.ink)),
-                      ),
-                      _wheel(colors, _minuteWheel, _minutes.length, (index) => _minutes[index], _minute, (index) => setState(() => _minute = index)),
-                    ],
-                  ),
+                  if (widget.slots != null)
+                    _wheel(colors, _slotsWheel, widget.slots!.length, (index) => widget.slots![index], _slot, (index) => setState(() => _slot = index))
+                  else
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        _wheel(colors, _hours, 24, (index) => index.toString().padLeft(2, '0'), _hour, (index) => setState(() => _hour = index)),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 3),
+                          child: Text(':', style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w800, fontSize: 24, color: colors.ink)),
+                        ),
+                        _wheel(colors, _minuteWheel, _minutes.length, (index) => _minutes[index], _minute, (index) => setState(() => _minute = index)),
+                      ],
+                    ),
                 ],
               ),
             ),
@@ -1609,7 +1919,10 @@ class _TimeSheetState extends State<_TimeSheet> {
               child: SizedBox(
                 width: double.infinity,
                 child: FilledButton(
-                  onPressed: () => Navigator.pop(context, '${_hour.toString().padLeft(2, '0')}:${_minutes[_minute]}'),
+                  onPressed: () {
+                    final slots = widget.slots;
+                    Navigator.pop(context, slots != null ? slots[_slot] : '${_hour.toString().padLeft(2, '0')}:${_minutes[_minute]}');
+                  },
                   style: FilledButton.styleFrom(
                     backgroundColor: colors.mentaD,
                     padding: const EdgeInsets.symmetric(vertical: 15),

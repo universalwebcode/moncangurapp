@@ -7,17 +7,23 @@ const _rows = <String, List<String>>{
     'There is no conversation yet',
     'Il n’y a pas encore de conversation',
   ],
+  'chatLocked': [
+    'El xat s\'obre quan el servei està confirmat i pagat.',
+    'El chat se abre cuando el servicio está confirmado y pagado.',
+    'The chat opens once the service is confirmed and paid.',
+    'Le chat s’ouvre quand le service est confirmé et payé.',
+  ],
   'emptySub': [
-    'El xat s’obre amb la cangur d’una reserva que ja hagis fet.',
-    'El chat se abre con la canguro de una reserva que ya hayas hecho.',
-    'The chat opens with the nanny from a booking you have already made.',
-    'La discussion s’ouvre avec la nounou d’une réservation déjà faite.',
+    'La conversa apareix aquí quan tu o la cangur envieu el primer missatge des de Les meves reserves.',
+    'La conversación aparece aquí cuando tú o la canguro enviáis el primer mensaje desde Mis reservas.',
+    'The conversation shows up here after you or the nanny send the first message from My bookings.',
+    'La discussion apparaît ici quand toi ou la nounou envoyez le premier message depuis Mes réservations.',
   ],
   'emptySubCarer': [
-    'El xat s’obre amb la família d’una reserva que ja tinguis.',
-    'El chat se abre con la familia de una reserva que ya tengas.',
-    'The chat opens with the family from a booking you already have.',
-    'La discussion s’ouvre avec la famille d’une réservation que tu as déjà.',
+    'La conversa apareix aquí quan tu o la família envieu el primer missatge des de Les meves reserves.',
+    'La conversación aparece aquí cuando tú o la familia enviáis el primer mensaje desde Mis reservas.',
+    'The conversation shows up here after you or the family send the first message from My bookings.',
+    'La discussion apparaît ici quand toi ou la famille envoyez le premier message depuis Mes réservations.',
   ],
   'privCarer': [
     'Conversa amb **la família** d’aquesta reserva. Per seguretat i qualitat del servei, l’equip de Mon Cangur també hi pot accedir.',
@@ -96,11 +102,49 @@ const _rows = <String, List<String>>{
     'Photos of the child cannot be taken or shared in this chat.',
     'Dans cette discussion, aucune photo de l’enfant ne peut être prise ni partagée.',
   ],
+  'photoKids': [
+    'Fotos dels infants: {text}',
+    'Fotos de los niños: {text}',
+    'Photos of the children: {text}',
+    'Photos des enfants : {text}',
+  ],
+  'photoChat': [
+    'Només al xat amb la família',
+    'Solo en el chat con la familia',
+    'Only in the chat with the family',
+    'Uniquement dans le chat avec la famille',
+  ],
+  'photoCorp': [
+    'Ús corporatiu sense mostrar la cara',
+    'Uso corporativo sin mostrar la cara',
+    'Corporate use without showing the face',
+    'Usage corporate sans montrer le visage',
+  ],
+  'photoNone': [
+    'No autoritza fotos dels infants',
+    'No autoriza fotos de los niños',
+    'Does not allow photos of the children',
+    'N’autorise pas de photos des enfants',
+  ],
+  'sendFailed': [
+    'No s\'ha pogut enviar. Torna-ho a provar.',
+    'No se ha podido enviar. Inténtalo de nuevo.',
+    'Could not send. Try again.',
+    'Envoi impossible. Réessaie.',
+  ],
+  'camera': ['Càmera', 'Cámara', 'Camera', 'Appareil photo'],
+  'gallery': ['Galeria', 'Galería', 'Gallery', 'Galerie'],
   'photoBig': [
     'La foto és massa gran per enviar-la.',
     'La foto es demasiado grande para enviarla.',
     'The photo is too large to send.',
     'La photo est trop grande pour être envoyée.',
+  ],
+  'fileBig': [
+    'El document és massa gran per enviar-lo.',
+    'El documento es demasiado grande para enviarlo.',
+    'The document is too large to send.',
+    'Le document est trop grand pour être envoyé.',
   ],
 };
 
@@ -108,4 +152,27 @@ String cx(AppLang lang, String key) {
   final row = _rows[key];
   if (row == null || row.length != 4) return key;
   return row[lang.index];
+}
+
+bool serviceChatOpen(Booking booking) {
+  final paid = booking.estadoPago == 'pagada' || booking.estadoPago == 'pagado';
+  return booking.estado == 'confirmada' && paid;
+}
+
+bool chatHasText(ChatPreview? preview) {
+  return preview != null && preview.ultimoMensaje.trim().isNotEmpty;
+}
+
+/// Unread conversations first, then the latest message.
+int compareChatBookings(Booking a, Booking b, Map<String, ChatPreview> previews, String userId) {
+  final left = previews[a.id];
+  final right = previews[b.id];
+  final unreadA = left?.pendingFor(userId) ?? false;
+  final unreadB = right?.pendingFor(userId) ?? false;
+  if (unreadA != unreadB) return unreadA ? -1 : 1;
+  final atA = left?.ultimoMensajeFecha ?? DateTime.fromMillisecondsSinceEpoch(0);
+  final atB = right?.ultimoMensajeFecha ?? DateTime.fromMillisecondsSinceEpoch(0);
+  final byTime = atB.compareTo(atA);
+  if (byTime != 0) return byTime;
+  return a.id.compareTo(b.id);
 }

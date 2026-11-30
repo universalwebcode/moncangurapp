@@ -98,6 +98,19 @@ List<TimeBand>? bandsOn(CangurProfile profile, DateTime date) {
   return day.franjas;
 }
 
+/// Urgent requests are offered to every carer account.
+/// A marked schedule is not required: someone can rearrange their day.
+List<CangurProfile> urgentRecipients(Iterable<CangurProfile> carers) {
+  final seen = <String>{};
+  final people = <CangurProfile>[];
+  for (final profile in carers) {
+    final id = profile.userId.trim();
+    if (id.isEmpty || !seen.add(id)) continue;
+    people.add(profile);
+  }
+  return people;
+}
+
 bool cangurMatches({
   required CangurProfile profile,
   required String tipoServicio,
@@ -110,4 +123,53 @@ bool cangurMatches({
   final bands = bandsOn(profile, date);
   if (bands == null) return false;
   return intervalCovered(start, end, bands);
+}
+
+/// Two ranges overlap when each starts before the other ends.
+/// A booking that ends at 12:00 leaves 12:00 free.
+bool rangesOverlap(String start, String end, String otherStart, String otherEnd) {
+  final startMin = minutesOf(start);
+  final endMin = minutesOf(end);
+  final otherStartMin = minutesOf(otherStart);
+  final otherEndMin = minutesOf(otherEnd);
+  if (startMin == null || endMin == null || otherStartMin == null || otherEndMin == null) return false;
+  if (endMin <= startMin || otherEndMin <= otherStartMin) return false;
+  return startMin < otherEndMin && otherStartMin < endMin;
+}
+
+/// A declined, cancelled or quote request does not keep the carer busy.
+/// A failed payment frees the slot as well.
+bool bookingHoldsSlot(Booking booking) {
+  if (booking.estadoPago == 'fallido') return false;
+  switch (booking.estado) {
+    case 'denegada':
+    case 'cancelada':
+    case 'presupuesto':
+    case 'respondida':
+    case 'finalizada':
+      return false;
+  }
+  final carerId = booking.canguroId;
+  if (carerId == null || carerId.isEmpty) return false;
+  if (booking.horaInicio.isEmpty || booking.horaFin.isEmpty) return false;
+  return true;
+}
+
+bool sameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
+
+bool cangurBusy({
+  required String cangurId,
+  required DateTime date,
+  required String start,
+  required String end,
+  required Iterable<Booking> bookings,
+  String? exceptId,
+}) {
+  for (final booking in bookings) {
+    if (exceptId != null && booking.id == exceptId) continue;
+    if (!bookingHoldsSlot(booking) || booking.canguroId != cangurId) continue;
+    if (!sameDay(booking.fecha, date)) continue;
+    if (rangesOverlap(start, end, booking.horaInicio, booking.horaFin)) return true;
+  }
+  return false;
 }

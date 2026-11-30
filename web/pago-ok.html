@@ -9,18 +9,29 @@
     main{max-width:360px;padding:32px;text-align:center}
     h1{font-size:24px;margin:0 0 8px}
     p{color:#6b6560;line-height:1.5}
+    button{margin-top:18px;border:0;border-radius:999px;background:#8CA598;color:#1a1a1a;font:700 16px Nunito,system-ui,sans-serif;padding:12px 22px}
   </style>
 </head>
 <body>
   <main>
     <div style="font-size:42px">🎉</div>
     <h1>Pagament enviat</h1>
-    <p>Pots tancar aquesta finestra. L'app confirmarà la reserva quan el banc respongui.</p>
+    <p>El banc ha rebut el pagament. Torna a l'app per veure la reserva.</p>
+    <button type="button" id="back">Tornar a l'app</button>
   </main>
   <script>
     var order = new URLSearchParams(location.search).get('order') || '';
     var payload = JSON.stringify({source: 'moncangur_redsys', ok: true, order: order});
-    if (window.opener) window.opener.postMessage(payload, location.origin);
+    function tornar() {
+      try { if (window.MonCangur) MonCangur.postMessage('paid'); } catch (e) {}
+      try { if (window.opener) window.opener.postMessage(payload, location.origin); } catch (e) {}
+      try { window.close(); } catch (e) {}
+    }
+    document.getElementById('back').onclick = function () {
+      tornar();
+      location.href = 'intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=com.example.cangur_app;end';
+    };
+    tornar();
   </script>
 </body>
 </html>

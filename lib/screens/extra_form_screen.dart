@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../domain/time_slots.dart';
 import '../l10n/extra_copy.dart';
 import '../models/models.dart';
 import '../widgets/mc_widgets.dart';
