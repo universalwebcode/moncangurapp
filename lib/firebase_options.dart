@@ -21,6 +21,17 @@ FirebaseOptions get firebaseOptions {
       storageBucket: RecoveredFirebaseOptions.storageBucket,
     );
   }
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+    return const FirebaseOptions(
+      apiKey: 'AIzaSyBvHzOnesr-_7HJxEGZTcYoALE6q_Iyz4s',
+      appId: '1:922984930491:ios:0cb62c7f1cc554e66f1d9e',
+      messagingSenderId: RecoveredFirebaseOptions.messagingSenderId,
+      projectId: RecoveredFirebaseOptions.projectId,
+      storageBucket: RecoveredFirebaseOptions.storageBucket,
+      iosBundleId: 'ad.moncangur.app',
+      iosClientId: '922984930491-5c63hdad9kcqaruailgo0e0llvrs8vto.apps.googleusercontent.com',
+    );
+  }
   return const FirebaseOptions(
     apiKey: RecoveredFirebaseOptions.apiKey,
     appId: RecoveredFirebaseOptions.appId,
