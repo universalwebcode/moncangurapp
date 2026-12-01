@@ -26,6 +26,10 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Mon Cangur uses the camera so you can take a profile picture and send images in the chat.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Mon Cangur needs access to your photos so you can choose a profile picture and send images in the chat.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
